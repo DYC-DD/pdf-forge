@@ -14,6 +14,7 @@ import { classifyPage, recurringFooterIds } from "./pageObjects";
 import {
   buildLines,
   groupParagraphs,
+  joinOffsetFields,
   makeParagraph,
   withPageNumber,
   type TextLine,
@@ -109,7 +110,9 @@ function flow(nodes: Node[], region: Box, bodySize: number): FlowBlock[] {
       lines.flatMap((line) => line.spans),
       true
     );
-    output.push(...groupParagraphs(combined, region, bodySize));
+    output.push(
+      ...groupParagraphs(joinOffsetFields(combined), region, bodySize)
+    );
     lines = [];
   };
   for (const node of groupImages(nodes).sort(
