@@ -600,3 +600,172 @@ it("only restores the terminal occurrence when a paint run repeats the suffix", 
   expect(middle.width).toBe(20);
   expect(last.width).toBeCloseTo(23);
 });
+
+describe("merged PDF paint operations", () => {
+  const paint = (mode = 0, suffix = "word\u00ad") => ({
+    fnArray: [
+      OPS.setTextRenderingMode,
+      OPS.showText,
+      OPS.setTextRenderingMode,
+      OPS.showText,
+      OPS.showText,
+    ],
+    argsArray: [
+      [mode],
+      [[...Array.from("First ", (unicode) => ({ unicode, width: 500 })), -100]],
+      [0],
+      [
+        Array.from(suffix, (unicode) => ({
+          unicode,
+          width: unicode === "\u00ad" ? 300 : 500,
+          isInFont: true,
+        })),
+      ],
+      glyphs("Next"),
+    ],
+  });
+  it("measures the whole merged item including TJ and horizontal scaling", () => {
+    const line = span("First word", 10, 20, 51, { size: 20, fontScale: 50 });
+    const next = span("Next", 10, 45);
+    applyTextAppearance([line, next], paint(), new Set([line.id]));
+    expect(line.text).toBe("First word-");
+    expect(line.width).toBeCloseTo(54);
+    expect(line.paintParts).toEqual([
+      { text: "First ", width: 31 },
+      { text: "word-", width: 23 },
+    ]);
+    expect(next.paintOrder).toBe(4);
+  });
+  it.each([
+    "hidden prefix",
+    "wrong width",
+    "different spaces",
+    "not terminal",
+    "already visible",
+    "partial prefix",
+  ])("rejects a merged hyphen with %s", (kind) => {
+    const original =
+      kind === "different spaces"
+        ? "First  word"
+        : kind === "already visible"
+          ? "First word-"
+          : kind === "partial prefix"
+            ? "irst word"
+            : "First word";
+    const width = kind === "wrong width" ? 40 : 51;
+    const line = span(original, 10, 20, width, { size: 10 });
+    applyTextAppearance(
+      [line],
+      paint(kind === "hidden prefix" ? 3 : 0),
+      new Set(kind === "not terminal" ? [] : [line.id])
+    );
+    expect(line.text).toBe(original);
+    expect(line.width).toBe(width);
+  });
+});
+
+describe("partial native underlines", () => {
+  const sample = () => {
+    const raw = page([
+      span("First word", 10, 20, 60, {
+        paintParts: [
+          { text: "First ", width: 36 },
+          { text: "word", width: 24 },
+        ],
+      }),
+    ]);
+    raw.rules = [
+      { x1: 46, x2: 70, y1: 31, y2: 31, color: "008000", thickness: 0.6 },
+    ];
+    return raw;
+  };
+  it.each(["single", "double", "dash", "thick"])(
+    "attaches a colored %s underline to only the measured word",
+    async (type) => {
+      const raw = sample();
+      if (type === "double")
+        raw.rules.push({ ...raw.rules[0], y1: 33, y2: 33 });
+      if (type === "dash") raw.rules[0].dashed = true;
+      if (type === "thick") raw.rules[0].thickness = 1.5;
+      const before = structuredClone(raw);
+      expect(classifyPage(raw).lines).toHaveLength(0);
+      const { text } = await xml(raw);
+      const runs = [...text.matchAll(/<w:r>.*?<\/w:r>/gu)].map((m) => m[0]);
+      expect(runs.find((r) => r.includes(">First </w:t>"))).not.toContain(
+        "<w:u "
+      );
+      expect(runs.find((r) => r.includes(">word</w:t>"))).toContain(
+        `<w:u w:val="${type}" w:color="008000"/>`
+      );
+      expect(raw).toEqual(before);
+    }
+  );
+  it.each(["frame", "misaligned", "stale text", "different colors"])(
+    "leaves %s rules independent",
+    async (kind) => {
+      const raw = sample();
+      if (kind === "frame") raw.rules.push({ x1: 70, x2: 70, y1: 22, y2: 31 });
+      if (kind === "misaligned") raw.rules[0].x1 -= 1;
+      if (kind === "stale text") raw.spans[0].text = "Other word";
+      if (kind === "different colors")
+        raw.rules.push({ ...raw.rules[0], y1: 33, y2: 33, color: "FF0000" });
+      expect(classifyPage(raw).lines.length).toBeGreaterThan(0);
+      expect((await xml(raw)).text).not.toContain("<w:u ");
+    }
+  );
+});
+
+describe("offset fields between aligned rows", () => {
+  const sample = () => ({
+    ...page(
+      [0, 1, 2].flatMap((i) => [
+        span("Label " + i, 30, 40 + i * 36, 140),
+        span("Value" + i, 215, 40 + i * 36 - (i === 1 ? 4 : 0), 50),
+      ])
+    ),
+    width: 300,
+    height: 200,
+  });
+  it("keeps a lowered label editable on the same row with a measured tab", async () => {
+    const raw = sample();
+    const before = structuredClone(raw);
+    const { text } = await xml(raw);
+    const row = [...text.matchAll(/<w:p[ >].*?<\/w:p>/gu)]
+      .map((m) => m[0])
+      .find((p) => p.includes("Label 1"))!;
+    expect(row).toContain("Value1");
+    expect(row).toContain('<w:position w:val="8"');
+    expect(row).toContain('w:line="380"');
+    expect(row).toContain('<w:tab w:val="right"');
+    expect(row).toContain('<w:sz w:val="24"');
+    expect(raw).toEqual(before);
+  });
+  it.each([
+    "missing neighbor",
+    "different tab",
+    "large shift",
+    "different font",
+    "OCR",
+    "separate block",
+    "math",
+  ])("does not combine fields with %s", async (kind) => {
+    const raw = sample();
+    const value = raw.spans[3];
+    if (kind === "missing neighbor") raw.spans.splice(4);
+    if (kind === "different tab") raw.spans[5].x += 10;
+    if (kind === "large shift") {
+      value.baseline -= 4;
+      value.y -= 4;
+    }
+    if (kind === "different font") value.font = "Other";
+    if (kind === "OCR") value.source = "ocr";
+    if (kind === "separate block") value.blockId = "other";
+    if (kind === "math") value.text = "x=y";
+    const { text } = await xml(raw);
+    const row = [...text.matchAll(/<w:p[ >].*?<\/w:p>/gu)]
+      .map((m) => m[0])
+      .find((p) => p.includes("Label 1"))!;
+    expect(row).not.toContain(value.text);
+    expect(row).not.toContain("<w:position ");
+  });
+});

@@ -7,6 +7,7 @@ export type TextLine = Box & {
   spans: TextSpan[];
   size: number;
   baseline: number;
+  offsetFields?: boolean;
 };
 const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 const opening = /[（「『【《〈(\[]$/u;
@@ -276,17 +277,99 @@ export function buildLines(
   return orderObliqueLines(lines);
 }
 
+// A pair of fields can have deliberately different baselines. Only join
+// isolated fragments when the rows above and below establish the same tab.
+// Do this after column detection, without relaxing normal line/script grouping.
+export function joinOffsetFields(lines: TextLine[]): TextLine[] {
+  const result: TextLine[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const upper = lines[i],
+      lower = lines[i + 1];
+    const above = lines[i - 1],
+      below = lines[i + 2];
+    if (
+      upper.spans.length === 1 &&
+      lower?.spans.length === 1 &&
+      above?.spans.length === 2 &&
+      below?.spans.length === 2
+    ) {
+      const fields = [upper.spans[0], lower.spans[0]].sort((a, b) => a.x - b.x);
+      const [label, value] = fields;
+      const gap = Math.max(18, label.size * 2.5);
+      if (
+        lower.baseline > upper.baseline &&
+        lower.baseline - upper.baseline <= label.size * 0.5 &&
+        upper.baseline - above.baseline >= label.size &&
+        below.baseline - lower.baseline >= label.size * 1.25 &&
+        upper.baseline - above.baseline <= label.size * 5 &&
+        below.baseline - lower.baseline <= label.size * 5 &&
+        value.x - right(label) > gap &&
+        [above, below].every(
+          ({ spans: [a, b] }) =>
+            Math.abs(a.baseline - b.baseline) <= 0.5 &&
+            Math.abs(a.x - label.x) <= label.size * 2 &&
+            Math.abs(b.x - value.x) <= 1 &&
+            b.x - right(a) > gap
+        ) &&
+        [...above.spans, ...fields, ...below.spans].every(
+          (s) =>
+            s.source === "pdf" &&
+            !s.rotation &&
+            !s.oblique &&
+            !s.fraction &&
+            s.font === label.font &&
+            s.size === label.size &&
+            s.blockId === label.blockId &&
+            !/\p{Sm}/u.test(s.text)
+        )
+      ) {
+        result.push({
+          // Anchor the lower field and raise the other. Lowering text below
+          // the bottom of an exact-height line clips descenders in Word.
+          ...lower,
+          ...bounds(fields),
+          spans: fields,
+          offsetFields: true,
+        });
+        i++;
+        continue;
+      }
+    }
+    result.push(upper);
+  }
+  return result;
+}
+
 export function lineRuns(line: TextLine, positionedFields = false): TextRun[] {
   const runs: TextRun[] = [];
   let runStart = 0;
-  for (const [index, span] of line.spans.entries()) {
+  // Split only at export-run boundaries. Layout, table ownership and source
+  // IDs must continue to see the original, uninterrupted line.
+  const spans = line.spans.flatMap((span) => {
+    const parts = span.paintParts;
+    if (!parts?.some((part) => part.underline)) return [span];
+    let x = span.x;
+    return parts.map((part, i) => {
+      const fragment = {
+        ...span,
+        ...part,
+        x,
+        spaceAfter: i === parts.length - 1 && span.spaceAfter,
+      };
+      x += part.width;
+      return fragment;
+    });
+  });
+  for (const [index, span] of spans.entries()) {
     const baselineShift =
       span.source === "pdf" &&
-      span.size < line.size * 0.85 &&
-      Math.abs(line.baseline - span.baseline) > 1.5
+      (line.offsetFields
+        ? span.baseline !== line.baseline
+        : span.size < line.size * 0.85 &&
+          Math.abs(line.baseline - span.baseline) > 1.5)
         ? Math.round((line.baseline - span.baseline) * 2) / 2
         : undefined;
-    const previousSpan = line.spans[index - 1];
+    const previousSpan = spans[index - 1];
     // A bare leading integer can be a manually positioned label rather than
     // an automatic list marker. Its native gap is often smaller than a column
     // gutter; collapsing it to one space shifts the following title left.
@@ -507,9 +590,10 @@ export function makeParagraph(
   // separate layout and can wrap differently when the indent changes.
   const positionedTextFields =
     runs.some((run) => run.tabBefore !== undefined) &&
-    !runs.some(
-      (run) => run.fraction || run.baselineShift || /\p{Sm}/u.test(run.text)
-    );
+    (first.offsetFields ||
+      !runs.some(
+        (run) => run.fraction || run.baselineShift || /\p{Sm}/u.test(run.text)
+      ));
   const rightAligned =
     !positionedTextFields &&
     lines.every(
@@ -531,6 +615,7 @@ export function makeParagraph(
   return {
     ...box,
     kind: "paragraph",
+    ...(lines.length === 1 && first.offsetFields && { offsetFields: true }),
     ...(first.spans[0].oblique &&
     lines.every((line) =>
       line.spans.every(
@@ -559,7 +644,10 @@ export function makeParagraph(
               )
           )
         : Math.max(
-            size * 1.25,
+            size * 1.25 +
+              (first.offsetFields
+                ? Math.max(...runs.map((run) => run.baselineShift ?? 0))
+                : 0),
             ...lines.flatMap((line) =>
               line.spans
                 .filter((span) => span.fraction)
@@ -627,6 +715,8 @@ export function groupParagraphs(
         (listPattern.test(firstText) || chineseList.test(firstText)) &&
         line.x < current[0].x - reference * 0.5;
       if (
+        line.offsetFields ||
+        previous.offsetFields ||
         (previousParagraph &&
           currentParagraph &&
           previousParagraph !== currentParagraph) ||

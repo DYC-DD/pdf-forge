@@ -1,9 +1,85 @@
-import type { RawPage, RuleBlock } from "../types";
+import type { RawPage, Rule, RuleBlock, TextSpan } from "../types";
 import { reconstructFractions } from "./fractions";
-import { containsCenter, horizontal, median } from "./geometry";
+import { containsCenter, horizontal, median, vertical } from "./geometry";
 import { detectOpenTables } from "./openTables";
 import { buildLines } from "./paragraphs";
 import { detectTables } from "./tables";
+
+// A rule inside a merged text item belongs to a word only when both ends
+// match a measured paint run. Keep connected frame edges as graphics.
+function matchPartialUnderlines(spans: TextSpan[], rules: Rule[]) {
+  const consumed = new Set<Rule>();
+  const verticals = rules.filter(vertical);
+  for (const span of spans) {
+    if (
+      span.source !== "pdf" ||
+      span.fraction ||
+      !span.paintParts ||
+      span.paintParts.map((p) => p.text).join("") !== span.text
+    )
+      continue;
+    const nearby = rules.filter(
+      (r) =>
+        horizontal(r) &&
+        Math.abs(r.y1 - r.y2) <= 0.5 &&
+        (r.thickness ?? 0.5) <= span.size * 0.2 &&
+        r.y1 > span.baseline &&
+        r.y1 - span.baseline <= span.size * 0.32 &&
+        Math.abs(r.x2 - r.x1) < span.width - 1
+    );
+    if (!nearby.length) continue;
+    let x = span.x;
+    span.paintParts = span.paintParts.map((part) => {
+      const left = x;
+      x += part.width;
+      const matches = nearby.filter(
+        (r) =>
+          Math.abs(Math.min(r.x1, r.x2) - left) <= 0.5 &&
+          Math.abs(Math.max(r.x1, r.x2) - x) <= 0.5
+      );
+      const [first, second] = matches;
+      if (
+        !first ||
+        matches.length > 2 ||
+        part.text !== part.text.trim() ||
+        matches.some(
+          (r) =>
+            consumed.has(r) ||
+            verticals.some(
+              (v) =>
+                (Math.abs(v.x1 - left) <= 0.5 || Math.abs(v.x1 - x) <= 0.5) &&
+                r.y1 >= Math.min(v.y1, v.y2) - 0.5 &&
+                r.y1 <= Math.max(v.y1, v.y2) + 0.5
+            )
+        )
+      )
+        return part;
+      if (
+        second &&
+        (first.color !== second.color ||
+          first.dashed ||
+          second.dashed ||
+          Math.abs(first.y1 - second.y1) < 0.5)
+      )
+        return part;
+      for (const rule of matches) consumed.add(rule);
+      return {
+        ...part,
+        underline: {
+          type: second
+            ? "double"
+            : first.dashed
+              ? "dash"
+              : (first.thickness ?? 0) >= span.size * 0.1
+                ? "thick"
+                : "single",
+          color: first.color ?? "000000",
+        },
+      };
+    });
+  }
+  return consumed;
+}
 
 // Classify primitives before reading order or paragraph reconstruction. Each
 // text span is claimed once; a grid owns its cells, and decoration stays out of
@@ -119,31 +195,36 @@ export function classifyPage(
               ))
         );
   const footerIds = new Set(footerLine?.spans.map((span) => span.id));
+  const outsideTables = page.rules.filter(
+    (rule) =>
+      !tables.some((table) =>
+        containsCenter(
+          table,
+          {
+            x: rule.x1,
+            y: rule.y1,
+            width: rule.x2 - rule.x1,
+            height: rule.y2 - rule.y1,
+          },
+          4
+        )
+      )
+  );
   const fractions = reconstructFractions(
     spans.filter((span) => !used.has(span.id) && !footerIds.has(span.id)),
-    page.rules.filter(
-      (rule) =>
-        !tables.some((table) =>
-          containsCenter(
-            table,
-            {
-              x: rule.x1,
-              y: rule.y1,
-              width: rule.x2 - rule.x1,
-              height: rule.y2 - rule.y1,
-            },
-            4
-          )
-        )
-    )
+    outsideTables
   );
   const body = [
     ...spans.filter((span) => used.has(span.id)),
     ...fractions.spans,
   ];
   const lines: RuleBlock[] = [];
+  const partialUnderlines = matchPartialUnderlines(
+    fractions.spans.filter((span) => span.paintParts),
+    outsideTables.filter((rule) => !fractions.consumed.has(rule))
+  );
   for (const rule of page.rules) {
-    if (fractions.consumed.has(rule)) continue;
+    if (fractions.consumed.has(rule) || partialUnderlines.has(rule)) continue;
     if (!horizontal(rule)) continue;
     if (page.source === "pdf" && rule.y1 > page.height * 0.92) continue;
     const box = {

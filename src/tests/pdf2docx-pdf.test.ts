@@ -1761,3 +1761,38 @@ it.each([
     }
   }
 );
+
+it("keeps a dashed word underline and a painted hyphen when PDF.js joins text operations", async () => {
+  const pdf = await PDFDocument.create();
+  const font = await pdf.embedFont(StandardFonts.Helvetica);
+  const page = pdf.addPage([400, 300]);
+  const size = 12,
+    y = 240;
+  const prefix = "A visible ";
+  const x = 30 + font.widthOfTextAtSize(prefix, size);
+  page.drawText(prefix, { x: 30, y, font, size });
+  page.drawLine({
+    start: { x, y: y - 1.5 },
+    end: { x: x + font.widthOfTextAtSize("exam-", size), y: y - 1.5 },
+    color: rgb(0, 0.5, 0),
+    thickness: 0.6,
+    dashArray: [3, 2],
+  });
+  page.drawText("exam\u00ad", { x, y, font, size });
+  page.drawText("ple continues here.", { x: 30, y: 225, font, size });
+  const file = new File([new Uint8Array(await pdf.save())], "merged.pdf");
+  const model = await analyzePdf(file);
+  expect(model.stats.ocrPages).toBe(0);
+  const blob = await exportDocx(model, { preservePageBreaks: true });
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+  const xml = await zip.file("word/document.xml")!.async("string");
+  const runs = [...xml.matchAll(/<w:r>.*?<\/w:r>/gu)].map((m) => m[0]);
+  expect(runs.find((r) => r.includes(">exam-</w:t>"))).toContain(
+    '<w:u w:val="dash" w:color="008000"/>'
+  );
+  expect(runs.find((r) => r.includes(">A visible </w:t>"))).not.toContain(
+    "<w:u "
+  );
+  expect(xml).toContain("ple continues here.");
+  expect(xml).not.toContain("<w:drawing");
+});

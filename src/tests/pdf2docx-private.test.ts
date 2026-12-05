@@ -108,6 +108,7 @@ const samples: {
   requiredNumberingColors?: string[];
   requiredBoldText?: string[];
   requiredItalicText?: string[];
+  requiredUnderlines?: { text: string; type: string; color: string }[];
   expectedColumns?: { page: number; text: string[][] }[];
   minimumRaisedRuns?: number;
   minimumGraphicRegions?: number;
@@ -168,6 +169,7 @@ describe.skipIf(!manifest)("PDF corpus (opt in, local only)", () => {
       requiredNumberingColors = [],
       requiredBoldText = [],
       requiredItalicText = [],
+      requiredUnderlines = [],
       expectedColumns = [],
       minimumRaisedRuns = 0,
       minimumGraphicRegions = 0,
@@ -330,8 +332,22 @@ describe.skipIf(!manifest)("PDF corpus (opt in, local only)", () => {
           `<w:color w:val="${color}"/>`
         );
       }
-      const boldRuns = [...xml.matchAll(/<w:r>[\s\S]*?<\/w:r>/gu)]
-        .map(([run]) => run)
+      const runs = [...xml.matchAll(/<w:r>[\s\S]*?<\/w:r>/gu)].map(
+        ([run]) => run
+      );
+      for (const expected of requiredUnderlines) {
+        const matches = runs.filter((run) => {
+          const underline = run.match(/<w:u\s[^>]*\/>/u)?.[0];
+          return (
+            underline?.includes(`w:val="${expected.type}"`) &&
+            underline.includes(`w:color="${expected.color}"`)
+          );
+        });
+        expect(
+          matches.map((run) => docxEditableText(`<w:p>${run}</w:p>`, numbering))
+        ).toContain(expected.text);
+      }
+      const boldRuns = runs
         .filter((run) => /<w:b(?:\s+w:val="(?:1|true)")?\s*\/>/u.test(run))
         .map((run) =>
           [...run.matchAll(/<w:t(?:\s[^>]*)?>(.*?)<\/w:t>/gs)]
@@ -347,8 +363,7 @@ describe.skipIf(!manifest)("PDF corpus (opt in, local only)", () => {
           ),
           `Missing native bold text in ${id}: ${snippet}`
         ).toBe(true);
-      const italicRuns = [...xml.matchAll(/<w:r>[\s\S]*?<\/w:r>/gu)]
-        .map(([run]) => run)
+      const italicRuns = runs
         .filter((run) => /<w:i(?:\s+w:val="(?:1|true)")?\s*\/>/u.test(run))
         .map((run) =>
           [...run.matchAll(/<w:t(?:\s[^>]*)?>(.*?)<\/w:t>/gs)]
