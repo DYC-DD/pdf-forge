@@ -7,8 +7,10 @@ import type {
   PageModel,
   Paragraph,
   RawPage,
+  RuleBlock,
 } from "../types";
 import { findDropCaps } from "./dropCaps";
+import { formSideLabels } from "./formSideLabels";
 import { bottom, bounds, median, right } from "./geometry";
 import { classifyPage, recurringFooterIds } from "./pageObjects";
 import {
@@ -160,6 +162,48 @@ function flow(nodes: Node[], region: Box, bodySize: number): FlowBlock[] {
     );
   }
   return arranged;
+}
+
+function formFlow(
+  {
+    labels,
+    bodyTop,
+    remaining,
+  }: NonNullable<ReturnType<typeof formSideLabels>>,
+  rules: RuleBlock[],
+  region: Box,
+  bodySize: number
+): FlowBlock[] {
+  const body = flow(
+    [
+      ...buildLines(remaining),
+      ...rules.map((r) => ({ ...r, positioned: true })),
+    ],
+    region,
+    bodySize
+  );
+  // Keep the source start of each short header line even if the substituted
+  // font measures differently when Word centers it.
+  for (const block of body) {
+    if (
+      block.kind === "paragraph" &&
+      block.y < bodyTop &&
+      block.align === "center" &&
+      block.lineCount === 1
+    ) {
+      block.align = "left";
+      block.indent = block.x - region.x;
+    }
+  }
+  // Keep each editable label next to the text in its own section.
+  for (const label of labels) {
+    const index = body.findIndex(
+      (b) =>
+        b.kind === "paragraph" && !b.frameWidth && b.y >= label.y - bodySize / 2
+    );
+    body.splice(index < 0 ? body.length : index, 0, label);
+  }
+  return body;
 }
 
 function findColumnGap(
@@ -676,8 +720,29 @@ export function analyzeLayout(rawPages: RawPage[]): DocumentModel {
       first.lineCount === 1 &&
       first.ids.length === sideHeading.spans.length &&
       sideHeading.spans.every((span) => first.ids.includes(span.id))
-    )
+    ) {
       first.sideHeading = true;
+      if (
+        groups.length === 1 &&
+        !tables.length &&
+        !figures.length &&
+        !dropCaps.length
+      ) {
+        const form = formSideLabels(
+          text,
+          sideHeading,
+          region,
+          bodySize,
+          rules,
+          page.rules
+        );
+        if (form)
+          groups[0].columns[0] = [
+            first,
+            ...formFlow(form, rules, region, bodySize),
+          ];
+      }
+    }
     const represented = new Set<string>([
       ...footerIds,
       ...dropCaps.flatMap((cap) => cap.ids),

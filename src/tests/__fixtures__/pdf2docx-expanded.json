@@ -1759,6 +1759,36 @@
       },
       {
         "page": 1,
+        "text": "Personal",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "Income From",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "Job/Pension/",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "Dependent",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "Adjustments",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "Sign",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
         "text": "Your signature",
         "maxPositionError": 6
       },

@@ -374,6 +374,7 @@ export function applyPageSetup(
         return {
           ...block,
           ...box,
+          ...(block.frameWidth && { frameWidth: block.frameWidth * sx }),
           indent: paragraphLeft - targetLeft,
           firstIndent: block.firstIndent * sx,
           rightIndent:

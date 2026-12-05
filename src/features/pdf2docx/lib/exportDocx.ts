@@ -67,6 +67,22 @@ import { anchorTextBackgrounds } from "./textBackgrounds";
 
 const twips = (points: number) => Math.round(points * 20);
 const positive = (points: number) => Math.max(0, twips(points));
+function pageFrame(x: number, y: number, width: number): IFrameOptions {
+  return {
+    type: "absolute",
+    position: { x: twips(x), y: twips(y) },
+    anchor: {
+      horizontal: FrameAnchorType.PAGE,
+      vertical: FrameAnchorType.PAGE,
+    },
+    width: twips(width),
+    wrap: FrameWrap.NONE,
+    anchorLock: true,
+  };
+}
+function exportedLineHeight(p: Paragraph): number {
+  return Math.max(p.lineHeight, ...p.runs.map((run) => run.size));
+}
 const alignment = {
   left: AlignmentType.LEFT,
   center: AlignmentType.CENTER,
@@ -680,12 +696,7 @@ class Writer {
             )
           )
         ),
-        line: positive(
-          Math.max(
-            paragraph.lineHeight,
-            ...paragraph.runs.map((run) => run.size)
-          )
-        ),
+        line: positive(exportedLineHeight(paragraph)),
         lineRule: LineRuleType.EXACT,
       },
       keepNext:
@@ -896,6 +907,16 @@ class Writer {
     left: number,
     columnBreak = false
   ): WordParagraph | Table {
+    if (block.kind === "paragraph" && block.frameWidth)
+      return this.paragraph(
+        { ...block, indent: 0, rightIndent: 0, firstIndent: 0 },
+        false,
+        false,
+        block.x,
+        block.frameWidth,
+        [],
+        pageFrame(block.x, block.y, block.frameWidth)
+      );
     if (block.kind === "paragraph")
       return this.paragraph(block, false, columnBreak, left, availableWidth);
     if (block.kind === "table") return this.table(block, left);
@@ -903,10 +924,15 @@ class Writer {
     if (block.kind === "rule")
       return new WordParagraph({
         children: [],
-        indent: {
-          left: positive(block.x - left),
-          right: positive(left + availableWidth - right(block)),
-        },
+        frame: block.positioned
+          ? pageFrame(block.x, block.y, block.width)
+          : undefined,
+        indent: block.positioned
+          ? undefined
+          : {
+              left: positive(block.x - left),
+              right: positive(left + availableWidth - right(block)),
+            },
         spacing: {
           before: positive(block.before),
           after: 0,
@@ -914,7 +940,7 @@ class Writer {
           lineRule: LineRuleType.EXACT,
         },
         border: {
-          bottom: {
+          [block.positioned ? "top" : "bottom"]: {
             style: BorderStyle.SINGLE,
             size: Math.max(2, Math.round(block.thickness * 8)),
             color: block.color,
@@ -1001,17 +1027,40 @@ export function prepareExportPages(
       continue;
     page.sideHeadings = [heading];
     column.shift();
+    // Reflow can change the number of body lines. Keep the grouped labels
+    // inline there so they cannot overlap later sections after rewrapping.
+    if (!options.preservePageBreaks) {
+      for (const block of column) {
+        if (block.kind === "paragraph") delete block.frameWidth;
+        if (block.kind === "rule") delete block.positioned;
+      }
+    }
+    const form = column.some((b) => b.kind === "paragraph" && b.frameWidth);
     let cursor = page.margins.top;
     for (const block of column) {
+      if (
+        (block.kind === "paragraph" && block.frameWidth) ||
+        (block.kind === "rule" && block.positioned)
+      ) {
+        block.before = 0;
+        continue;
+      }
       block.before = Math.max(0, block.y - cursor);
+      // In a ruled form the borders stay on the page. Advance by the exact
+      // exported line spacing, since accumulated glyph-box heights would
+      // put later text across those borders.
+      const start = Math.max(cursor, block.y);
+      if (block.kind !== "paragraph") {
+        cursor = start + block.height;
+        continue;
+      }
+      const count = block.lineCount ?? 1;
+      const height = form
+        ? count * exportedLineHeight(block)
+        : Math.max(block.height, count * block.lineHeight);
       cursor = Math.max(
-        Math.max(cursor, block.y) +
-          (block.kind === "paragraph"
-            ? Math.max(block.height, (block.lineCount ?? 1) * block.lineHeight)
-            : block.height),
-        ...(block.kind === "paragraph"
-          ? (block.floatingImages?.map(bottom) ?? [])
-          : [])
+        start + height,
+        ...(block.floatingImages?.map(bottom) ?? [])
       );
     }
   }
@@ -1150,17 +1199,15 @@ export async function exportDocx(
           ...(page.sideHeadings ?? []),
         ])
           children.push(
-            writer.paragraph(cap, false, false, cap.x, cap.width, [], {
-              type: "absolute",
-              position: { x: twips(cap.x), y: twips(cap.y) },
-              anchor: {
-                horizontal: FrameAnchorType.PAGE,
-                vertical: FrameAnchorType.PAGE,
-              },
-              width: twips(cap.width),
-              wrap: FrameWrap.NONE,
-              anchorLock: true,
-            })
+            writer.paragraph(
+              cap,
+              false,
+              false,
+              cap.x,
+              cap.width,
+              [],
+              pageFrame(cap.x, cap.y, cap.width)
+            )
           );
       // Word suppresses spacing-before on the first in-flow paragraph after
       // a floating frame. A minimal anchor retains the measured source gap.

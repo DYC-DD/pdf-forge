@@ -11,6 +11,7 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/zh-TW/1
 
 ### Fixed
 
+- 修正部分表單的側標與正文交錯、簽名欄被推到下一頁的問題。W-4P 首頁在 Mac Word 和 LibreOffice 都從兩頁恢復為一頁，五個步驟各自可編輯，保留全部 4,043 個非空白字元。
 - 修正 PDF 多段繪字合併成一行時遺失可見的行尾連字號。底線樣本恢復 3 個連字號，共保留 1,893 個可編輯字元。
 - 修正對齊欄位因基線略有差異而被拆成兩行的問題。度量圖標籤維持原字級與基線差，Word 中字形完整，LibreOffice 渲染的定位誤差由 8.95 pt 降至 1.15 pt。
 

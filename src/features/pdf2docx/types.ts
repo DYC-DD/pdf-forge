@@ -103,6 +103,8 @@ export type TextRun = {
 export type Paragraph = Box & {
   /** Upper-left title sharing a header band; promoted to an editable frame at export. */
   sideHeading?: boolean;
+  /** Width of an independent editable label beside the flowing form body. */
+  frameWidth?: number;
   kind: "paragraph";
   /** Source reading axis; its line spacing is not a page-vertical gap. */
   sourceTextAngle?: number;
@@ -153,6 +155,7 @@ export type ImageRow = Box & {
   images: ImageBlock[];
 };
 export type RuleBlock = Box & {
+  positioned?: boolean;
   kind: "rule";
   before: number;
   color: string;
