@@ -4,16 +4,6 @@ This changelog follows the [Keep a Changelog](https://keepachangelog.com/zh-TW/1
 
 ## [Unreleased]
 
-### Added
-
-- PDF2docx 可將符合原稿字詞位置的局部底線轉成 Word 原生格式，支援彩色單線、粗線、雙線及虛線，底線會隨文字編輯。
-- 新增 PDF2docx 回歸比對指令，可逐份比對改版前後的 DOCX 結構與資源，以及實際渲染的頁數、文字座標和像素。回測既有 55 份 PDF、141 個選取頁面，內容與結構通過數由 52 份增至 53 份。全量渲染採用 LibreOffice，另以 macOS Word 目視查核兩份有變動的文件。詳見 [PDF2docx 說明文件](./PDF2DOCX.md)。
-
-### Fixed
-
-- 修正 PDF 多段繪字合併成一行時遺失可見的行尾連字號。底線樣本恢復 3 個連字號，共保留 1,893 個可編輯字元。
-- 修正對齊欄位因基線略有差異而被拆成兩行的問題。度量圖標籤維持原字級與基線差，Word 中字形完整，LibreOffice 渲染的定位誤差由 8.95 pt 降至 1.15 pt。
-
 ## [1.2.1] - 2026-11-04
 
 ### Added

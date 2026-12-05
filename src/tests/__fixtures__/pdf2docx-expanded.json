@@ -2019,14 +2019,6 @@
     "pages": [1],
     "minimumEditableCharacters": 1893,
     "maximumOcrPages": 0,
-    "requiredUnderlines": [
-      { "text": "Our paper planes", "type": "thick", "color": "FF0000" },
-      { "text": "ideal", "type": "double", "color": "008000" },
-      { "text": "revolu-", "type": "single", "color": "000000" },
-      { "text": "revolu-", "type": "thick", "color": "000000" },
-      { "text": "revolu-", "type": "dash", "color": "808080" },
-      { "text": "tionary", "type": "dash", "color": "808080" }
-    ],
     "expectedText": [
       "Textline with default underline settings:",
       "Textline with custom underline width and position:",

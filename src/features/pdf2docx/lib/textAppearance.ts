@@ -11,44 +11,8 @@ type Appearance = {
   invisible: boolean;
   order: number;
   terminalHyphenGlyphs?: (PaintGlyph | number)[];
-  advance: number;
   sourceText: string;
 };
-
-// PDF.js can also combine several complete paint operations into one item.
-// Only trust their shared scale when both the literal text (including spaces)
-// and the sum of glyph and TJ advances agree with the extracted geometry.
-function measureMergedPaint(
-  runs: Appearance[],
-  span: TextSpan,
-  lineEnd: boolean
-) {
-  const last = runs.at(-1)?.terminalHyphenGlyphs?.at(-1);
-  const text = runs.map((run) => run.sourceText).join("");
-  const hyphen =
-    lineEnd && typeof last === "object" && text === span.text + "\u00ad"
-      ? last.width!
-      : 0;
-  if ((!hyphen && text !== span.text) || runs.some((run) => !(run.advance > 0)))
-    return;
-  const advance = runs.reduce((sum, run) => sum + run.advance, 0) - hyphen;
-  const em = (span.size * (span.fontScale ?? 100)) / 100;
-  if (
-    !(advance > 0) ||
-    hyphen >= advance * 0.25 ||
-    Math.abs((advance * em) / 1000 - span.width) > 0.5
-  )
-    return;
-  const scale = span.width / advance;
-  span.paintParts = runs.map((run, i) => ({
-    text:
-      hyphen && i === runs.length - 1
-        ? run.sourceText.slice(0, -1) + "-"
-        : run.sourceText,
-    width: run.advance * scale,
-  }));
-  return hyphen ? hyphen / advance : undefined;
-}
 
 // A single paint operation can become several PDF.js text items at large TJ
 // gaps. Measure only the suffix owned by the last item, not the entire line.
@@ -132,28 +96,28 @@ export function applyTextAppearance(
     else if (op === OPS.setCharSpacing) charSpacing = args[0];
     else if (op === OPS.setWordSpacing) wordSpacing = args[0];
     else if (op === OPS.showText) {
-      const glyphs = args[0] as (PaintGlyph | number)[];
+      const glyphs = args[0] as (
+        { unicode?: string; width?: number; isInFont?: boolean } | number
+      )[];
       const last = glyphs.at(-1);
       // PDF.js omits U+00AD even when the PDF paints a real hyphen. Only
       // recover a terminal, present glyph with positive advance. With zero
       // character/word spacing, the width ratio includes TJ adjustments and
       // cancels font size, horizontal scaling and the page transform.
-      const measurable = mode <= 2 && charSpacing === 0 && wordSpacing === 0;
       const terminalHyphenGlyphs =
-        measurable &&
+        mode <= 2 &&
+        charSpacing === 0 &&
+        wordSpacing === 0 &&
         typeof last === "object" &&
         last.unicode === "\u00ad" &&
         last.isInFont === true &&
         (last.width ?? 0) > 0
           ? glyphs
           : undefined;
-      let advance = 0;
-      for (const glyph of glyphs) {
-        if (typeof glyph === "number") {
-          advance -= glyph;
-          continue;
-        }
-        advance += glyph.width ?? NaN;
+      for (const glyph of args[0] as (
+        { unicode?: string; width?: number } | number
+      )[]) {
+        if (typeof glyph === "number") continue;
         const characters = Array.from(glyph.unicode ?? "");
         for (const character of characters)
           if (!/\s/u.test(character))
@@ -164,7 +128,7 @@ export function applyTextAppearance(
                   character.length
               );
       }
-      const sourceText = glyphs
+      const sourceText = (args[0] as ({ unicode?: string } | number)[])
         .map((glyph) =>
           typeof glyph === "number" ? "" : (glyph.unicode ?? "")
         )
@@ -178,7 +142,6 @@ export function applyTextAppearance(
           invisible: mode === 3 || mode === 7,
           order: i,
           terminalHyphenGlyphs,
-          advance: measurable ? advance : 0,
           sourceText,
         });
     }
@@ -231,16 +194,14 @@ export function applyTextAppearance(
           matchedPrefix.span.size === span.size &&
           matchedPrefix.span.fontScale === span.fontScale &&
           span.x >= matchedPrefix.span.x + matchedPrefix.span.width - 0.1));
-    if (!span.rotation && !span.oblique && span.width > 0) {
-      let ratio: number | undefined;
-      if (
-        verifiedPrefix &&
-        lineEnds.has(span.id) &&
-        to === ranges[rangeIndex].to - 1
-      )
-        ratio = terminalHyphenRatio(appearance, span.text);
-      else if (appearances.length > 1 && start === ranges[rangeIndex].from)
-        ratio = measureMergedPaint(appearances, span, lineEnds.has(span.id));
+    if (
+      lineEnds.has(span.id) &&
+      !span.rotation &&
+      span.width > 0 &&
+      verifiedPrefix &&
+      to === ranges[rangeIndex].to - 1
+    ) {
+      const ratio = terminalHyphenRatio(appearance, span.text);
       if (ratio !== undefined && ratio < 0.25) {
         // Use a visible hyphen: Word can hide a discretionary soft hyphen even
         // at an explicit PDF line break. Keep its source advance as well.

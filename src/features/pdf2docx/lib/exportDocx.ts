@@ -86,24 +86,8 @@ const noBorders = {
 const emu = (points: number) => Math.round(points * 12700);
 
 class MeasuredRun extends WordRun {
-  constructor(
-    options: IRunOptions,
-    width?: number,
-    id = 0,
-    fieldShift?: number
-  ) {
+  constructor(options: IRunOptions, width?: number, id = 0) {
     super(options);
-    // Use integer half-points for offset fields. Some readers interpret
-    // "-3pt" as three half-points and halve the intended displacement.
-    if (fieldShift)
-      this.properties.push(
-        new BuilderElement({
-          name: "w:position",
-          attributes: {
-            val: { key: "w:val", value: Math.round(fieldShift * 2) },
-          },
-        })
-      );
     if (width !== undefined && width > 0)
       this.properties.push(
         new BuilderElement({
@@ -134,8 +118,7 @@ function textRun(
   fonts: WordFonts,
   scale?: number,
   width?: number,
-  id = 0,
-  offsetFields = false
+  id = 0
 ): WordRun | WordMath {
   if (run.fraction)
     return new WordMath({
@@ -175,19 +158,15 @@ function textRun(
         (scale ?? run.fontScale) !== 100
           ? Math.max(10, Math.min(300, (scale ?? run.fontScale)!))
           : undefined,
-      underline: run.underline === true ? {} : run.underline || undefined,
-      position:
-        run.baselineShift && !offsetFields
-          ? `${run.baselineShift}pt`
-          : undefined,
+      underline: run.underline ? {} : undefined,
+      position: run.baselineShift ? `${run.baselineShift}pt` : undefined,
     },
     // Word's fitText can split/reverse shaped glyph clusters. Keep native
     // shaping for these scripts; source size and bounded font scaling remain.
     /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Devanagari}]/u.test(run.text)
       ? undefined
       : width,
-    id,
-    offsetFields ? run.baselineShift : undefined
+    id
   );
 }
 
@@ -410,7 +389,7 @@ class Writer {
         (run) =>
           run.font === terminalRun.font &&
           (run.size === terminalRun.size || mixedSizeFieldHeading) &&
-          (!run.baselineShift || paragraph.offsetFields) &&
+          !run.baselineShift &&
           !run.fraction &&
           !/\p{Sm}/u.test(run.text)
       ) &&
@@ -618,8 +597,7 @@ class Writer {
               (scale === undefined || this.preserveSourceLines)
               ? width
               : undefined,
-            ++this.fitId,
-            paragraph.offsetFields
+            ++this.fitId
           );
           // fitText must only measure glyphs. Including a tab in that same run
           // makes Word fit the tab advance as text and wrap the next glyphs.

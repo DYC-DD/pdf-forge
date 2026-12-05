@@ -312,12 +312,11 @@ export async function extractPage(
   const paints: {
     fill: string;
     stroke: string;
-    dashed?: boolean;
     width: number;
     blendMode: string;
     opacity: number;
   }[] = [];
-  let paintState: (typeof paints)[number] = {
+  let paintState = {
     fill: "000000",
     stroke: "000000",
     width: 1,
@@ -341,7 +340,6 @@ export async function extractPage(
         x2: b.x,
         y2: b.y,
         color: paintState.stroke,
-        ...(paintState.dashed && { dashed: true }),
         thickness: paintState.width * Math.hypot(matrix[0], matrix[1]),
       });
     else
@@ -368,7 +366,6 @@ export async function extractPage(
     else if (op === OPS.setStrokeRGBColor && typeof args[0] === "string")
       paintState.stroke = args[0].replace("#", "").toUpperCase();
     else if (op === OPS.setLineWidth) paintState.width = args[0];
-    else if (op === OPS.setDash) paintState.dashed = args[0].length > 0;
     else if (op === OPS.setGState) {
       for (const [key, value] of args[0])
         if (key === "BM") paintState.blendMode = value;

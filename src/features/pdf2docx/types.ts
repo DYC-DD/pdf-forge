@@ -1,6 +1,4 @@
 export type Box = { x: number; y: number; width: number; height: number };
-type Underline =
-  boolean | { type: "single" | "double" | "dash" | "thick"; color: string };
 export type TextSpan = Box & {
   id: string;
   text: string;
@@ -16,9 +14,7 @@ export type TextSpan = Box & {
   lineId?: string;
   color?: string;
   fontScale?: number;
-  underline?: Underline;
-  /** Complete PDF paint runs merged by the text extractor, in source order. */
-  paintParts?: { text: string; width: number; underline?: Underline }[];
+  underline?: boolean;
   decorative?: boolean;
   hidden?: boolean;
   /** PDF text rendering mode 3 or 7: searchable/clipping text, not painted. */
@@ -42,7 +38,6 @@ export type Rule = {
   y2: number;
   color?: string;
   thickness?: number;
-  dashed?: boolean;
 };
 export type Fill = Box & {
   color: string;
@@ -89,7 +84,7 @@ export type TextRun = {
   tabBefore?: number;
   color?: string;
   fontScale?: number;
-  underline?: Underline;
+  underline?: boolean;
   pageNumber?: boolean;
   fraction?: { numerator: string; denominator: string };
   width?: number;
@@ -119,7 +114,6 @@ export type Paragraph = Box & {
   lastLineWidth: number;
   source?: "pdf" | "ocr";
   lineCount?: number;
-  offsetFields?: boolean;
   rightIndent?: number;
   floatingImages?: ImageBlock[];
   controlImages?: ImageBlock[];
