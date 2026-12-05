@@ -47,8 +47,8 @@
     "fast-png": "^8.0.0",
     "fflate": "^0.8.3",
     "jszip": "^3.10.2",
-    "lucide-react": "^1.64.0",
-    "motion": "^14.7.1",
+    "lucide-react": "^1.83.0",
+    "motion": "^14.14.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.3.289",
     "react": "^19.3.0",
@@ -64,7 +64,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "prettier": "3.10.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.1",
+    "vite": "^8.4.0",
     "vitest": "^5.0.2"
   }
 }
