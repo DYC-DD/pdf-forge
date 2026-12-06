@@ -87,7 +87,10 @@ function measuredFlowBottom(page: PageModel): number {
             for (const cell of block.cells) {
               const content =
                 cell.paragraphs.reduce(
-                  (sum, p) => sum + paragraphHeight(p),
+                  (sum, p) =>
+                    sum +
+                    paragraphHeight(p) +
+                    (cell.preserveParagraphSpacing ? p.before : 0),
                   0
                 ) + (block.border?.thickness ?? 0.5);
               const room = rows
@@ -499,6 +502,28 @@ export function applyPageSetup(
         }),
       };
     });
+    const column =
+      output.groups.length === 1 && output.groups[0].columns.length === 1
+        ? output.groups[0].columns[0]
+        : [];
+    const digitTableIndex = column.findIndex(
+      (block) =>
+        block.kind === "table" &&
+        block.cells.some((cell) => cell.inputStyle?.align === "center")
+    );
+    const digitTable = column[digitTableIndex];
+    const next = column[digitTableIndex + 1];
+    if (digitTable?.before > 0 && next?.before > 0) {
+      // The margin preset can start the flow above the source. When the grid
+      // has clear gaps on both sides, use part of the trailing gap to keep
+      // its short digit separators near their original page coordinates.
+      const delta = Math.min(
+        next.before,
+        Math.max(0, page.margins.top * sy - output.margins.top)
+      );
+      digitTable.before += delta;
+      next.before -= delta;
+    }
     if (page.dropCaps)
       output.dropCaps = page.dropCaps.map(
         (cap) => map(cap, cap.x, cap.x * sx, cap.width * sx) as Paragraph

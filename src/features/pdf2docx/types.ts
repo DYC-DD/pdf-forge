@@ -60,6 +60,8 @@ export type Figure = Box & {
   formControl?: boolean;
   /** Editable source span IDs whose rectangular background follows the text. */
   textBackgroundFor?: string[];
+  /** Keep a label background aligned to the text line across column breaks. */
+  lineAnchoredBackground?: boolean;
   id: string;
   data: Uint8Array;
   overlay?: boolean;
@@ -136,6 +138,13 @@ export type TableCellModel = {
   paragraphs: Paragraph[];
   fill?: string;
   verticalAlign?: "top" | "center" | "bottom";
+  borders?: Record<
+    "top" | "bottom" | "left" | "right",
+    { color: string; thickness: number } | null
+  >;
+  preserveParagraphSpacing?: boolean;
+  /** Initial typing style for an empty form cell. */
+  inputStyle?: Pick<TextRun, "font" | "size"> & { align?: "center" };
   padding?: { left: number; right: number };
 };
 export type TableModel = Box & {

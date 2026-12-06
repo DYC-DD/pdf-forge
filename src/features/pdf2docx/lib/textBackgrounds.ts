@@ -1,29 +1,40 @@
 import type { Box, PageModel, RawPage, TableModel } from "../types";
 import { bottom, containsBox, right } from "./geometry";
 
-type Vector = { box: Box; index: number; artwork: boolean };
+export type BackgroundVector = {
+  box: Box;
+  index: number;
+  artwork: boolean;
+  roundedFill?: string;
+};
 const intersects = (a: Box, b: Box) =>
   Math.min(right(a), right(b)) - Math.max(a.x, b.x) > 0.5 &&
   Math.min(bottom(a), bottom(b)) - Math.max(a.y, b.y) > 0.5;
 
-/** Retain small opaque rectangular label backgrounds without rasterizing text. */
+/** Retain small opaque label backgrounds without rasterizing text. */
 export function textBackgrounds(
   raw: RawPage,
-  vectors: Vector[],
+  vectors: BackgroundVector[],
   tables: TableModel[]
 ) {
   if (raw.source !== "pdf") return [];
-  return (raw.fills ?? []).flatMap((fill) => {
-    const vector = vectors.find(
-      (v) => v.index === fill.paintOrder && !v.artwork
-    );
+  const fills = raw.fills ?? [];
+  const rectangular = fills.filter((fill) =>
+    vectors.some((v) => v.index === fill.paintOrder && !v.artwork)
+  );
+  const rounded = vectors.flatMap((v) =>
+    v.roundedFill
+      ? [{ ...v.box, paintOrder: v.index, opaque: true, color: v.roundedFill }]
+      : []
+  );
+  return [...rectangular, ...rounded].flatMap((fill) => {
+    const curved = !fills.includes(fill);
     const rgb = /^[0-9A-F]{6}$/i.test(fill.color)
       ? [0, 2, 4].map((n) => parseInt(fill.color.slice(n, n + 2), 16))
       : [255, 255, 255];
     if (
-      !vector ||
       !fill.opaque ||
-      fill.width > 120 ||
+      fill.width > (curved ? raw.width * 0.25 : 120) ||
       fill.height > 30 ||
       fill.width <= 3 ||
       fill.height <= 3 ||
@@ -50,7 +61,7 @@ export function textBackgrounds(
       Math.max(...spans.map((s) => s.baseline)) -
         Math.min(...spans.map((s) => s.baseline)) >
         1.5 ||
-      raw.fills!.some(
+      (!curved ? fills : [...fills, ...rounded]).some(
         (other) =>
           other !== fill &&
           other.paintOrder! > fill.paintOrder! &&
@@ -61,7 +72,8 @@ export function textBackgrounds(
     return [
       {
         ...fill,
-        index: vector.index,
+        index: fill.paintOrder!,
+        curved,
         ids: spans.flatMap((s) => s.ids ?? [s.id]),
       },
     ];

@@ -101,6 +101,7 @@ const samples: {
   minimumRotatedCells?: number;
   minimumLargestTableColumns?: number;
   minimumLargestTableRows?: number;
+  minimumDigitCells?: number;
   expectedText?: string[];
   unexpectedText?: string[];
   minimumPreservedRegions?: number;
@@ -162,6 +163,7 @@ describe.skipIf(!manifest)("PDF corpus (opt in, local only)", () => {
       minimumRotatedCells = 0,
       minimumLargestTableColumns = 0,
       minimumLargestTableRows = 0,
+      minimumDigitCells = 0,
       expectedText = [],
       unexpectedText = [],
       minimumPreservedRegions = 0,
@@ -240,6 +242,14 @@ describe.skipIf(!manifest)("PDF corpus (opt in, local only)", () => {
       const tables = model.pages
         .flatMap((p) => p.groups.flatMap((g) => g.columns.flat()))
         .filter((b) => b.kind === "table");
+      expect(
+        tables
+          .flatMap((table) => table.cells)
+          .filter(
+            (cell) =>
+              cell.inputStyle?.align === "center" && !cell.paragraphs.length
+          ).length
+      ).toBeGreaterThanOrEqual(minimumDigitCells);
       expect(
         tables.flatMap((t) => t.cells).filter((c) => c.rotation).length
       ).toBeGreaterThanOrEqual(minimumRotatedCells);

@@ -661,6 +661,54 @@ describe("PDF2docx with real PDF.js input", () => {
     expect(model.pages[0].overlays).toContain(background);
   });
 
+  it("anchors an opaque rounded title to its editable line, leaving translucent curves as artwork", async () => {
+    const pdf = await PDFDocument.create();
+    const page = pdf.addPage([612, 792]);
+    const font = await pdf.embedFont(StandardFonts.HelveticaBold);
+    const shape = "M 0 8 C 0 4 4 0 8 0 H 136 C 140 0 144 4 144 8 V 18 H 0 Z";
+    for (const [text, y, opacity] of [
+      ["First section", 680, 1],
+      ["Other artwork", 620, 0.5],
+    ] as const) {
+      page.drawSvgPath(shape, { x: 42, y, color: rgb(0, 0, 0), opacity });
+      page.drawText(text, {
+        x: 48,
+        y: y - 13,
+        size: 11,
+        color: rgb(1, 1, 1),
+        font,
+      });
+    }
+    page.drawText("The form fields remain editable.", { x: 42, y: 500 });
+    const model = await analyzePdf(
+      new File([new Uint8Array(await pdf.save())], "rounded-label.pdf"),
+      undefined,
+      { ocr: "off" }
+    );
+    expect(model.pages[0].overlays?.filter((i) => i.textBackgroundFor)).toEqual(
+      [
+        expect.objectContaining({
+          x: 42,
+          y: 112,
+          width: 144,
+          height: 18,
+          lineAnchoredBackground: true,
+        }),
+      ]
+    );
+    const blob = await exportDocx(model, { preservePageBreaks: true });
+    const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+    const xml = await zip.file("word/document.xml")!.async("string");
+    const paragraph = [...xml.matchAll(/<w:p[ >][\s\S]*?<\/w:p>/gu)]
+      .map((m) => m[0])
+      .find((p) => p.includes("First section"))!;
+    expect(paragraph).toContain('w:color w:val="FFFFFF"');
+    expect(paragraph).toContain('behindDoc="1"');
+    expect(paragraph).toContain('<wp:positionV relativeFrom="line">');
+    expect(xml).toContain("Other artwork");
+    expect(xml).toContain("The form fields remain editable.");
+  });
+
   it("detects visible form values missing from the PDF text layer", async () => {
     const pdf = await PDFDocument.create(),
       page = pdf.addPage();

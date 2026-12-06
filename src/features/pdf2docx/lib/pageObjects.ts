@@ -1,4 +1,6 @@
 import type { RawPage, Rule, RuleBlock, TextSpan } from "../types";
+import { splitFormAmountRows } from "./formAmountRows";
+import { splitFormDigitCells } from "./formDigitCells";
 import { reconstructFractions } from "./fractions";
 import { containsCenter, horizontal, median, vertical } from "./geometry";
 import { detectOpenTables } from "./openTables";
@@ -133,6 +135,11 @@ export function classifyPage(
     bodySize,
     page.fills
   );
+  for (let index = 0; index < tables.length; index++)
+    tables[index] = splitFormDigitCells(
+      splitFormAmountRows(tables[index], page.rules),
+      page.rules
+    );
   const openTables = detectOpenTables(
     page.rules,
     spans.filter((span) => !used.has(span.id)),

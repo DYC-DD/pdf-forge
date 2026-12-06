@@ -18,12 +18,14 @@ import { deskewScan } from "./scanDeskew";
 import { retainUncertainScan } from "./scanFallback";
 import { detectTables } from "./tables";
 import { applyTextAppearance, pdfFontName } from "./textAppearance";
-import { textBackgrounds } from "./textBackgrounds";
+import { textBackgrounds, type BackgroundVector } from "./textBackgrounds";
 
 type Matrix = [number, number, number, number, number, number];
 type ImagePlacement = Box & {
   formControl?: boolean;
   textBackgroundFor?: string[];
+  /** Keep a label background aligned to the text line across column breaks. */
+  lineAnchoredBackground?: boolean;
   overlay?: boolean;
   blendMode?: string;
   textOperations?: number[];
@@ -329,7 +331,7 @@ export async function extractPage(
     fontSize = 0;
   const decorativeOperations: number[] = [];
   const imageBoxes: ImagePlacement[] = [];
-  const vectorCandidates: { box: Box; index: number; artwork: boolean }[] = [];
+  const vectorCandidates: BackgroundVector[] = [];
   const addRule = (
     a: { x: number; y: number },
     b: { x: number; y: number }
@@ -541,6 +543,34 @@ export async function extractPage(
           OPS.closeFillStroke,
           OPS.closeEOFillStroke,
         ].includes(paint);
+        // A rounded tab still has long straight edges at the top and
+        // bottom and a straight side at each x boundary. Require a single
+        // opaque subpath so curved logos and cutouts remain artwork.
+        const roundedFill =
+          curved &&
+          (paint === OPS.fill || paint === OPS.eoFill) &&
+          subpaths.length === 1 &&
+          paintState.opacity === 1 &&
+          paintState.blendMode === "source-over" &&
+          box.width >= box.height * 3 &&
+          [box.y, bottom(box)].every((y) =>
+            paths.some(
+              (r) =>
+                Math.abs(r.y1 - y) < 0.5 &&
+                Math.abs(r.y2 - y) < 0.5 &&
+                Math.abs(r.x2 - r.x1) >= box.width * 0.75
+            )
+          ) &&
+          [box.x, right(box)].every((x) =>
+            paths.some(
+              (r) =>
+                Math.abs(r.x1 - x) < 0.5 &&
+                Math.abs(r.x2 - x) < 0.5 &&
+                Math.abs(r.y2 - r.y1) >= box.height * 0.35
+            )
+          )
+            ? paintState.fill
+            : undefined;
         if (
           (artwork ||
             (filled &&
@@ -560,6 +590,7 @@ export async function extractPage(
               : box,
             index,
             artwork,
+            roundedFill,
           });
       }
       if (
@@ -683,6 +714,7 @@ export async function extractPage(
       overlay: true,
       behindText: true,
       textBackgroundFor: label.ids,
+      ...(label.curved && { lineAnchoredBackground: true }),
     }))
   );
   const vectors = vectorCandidates.filter(
@@ -804,7 +836,38 @@ export async function extractPage(
         containsBox(box, v.box, 2)
       )
   );
-  if (remainingVectors.length)
+  if (
+    labels.some((label) => label.curved) &&
+    remainingVectors.length <= 12 &&
+    imageBoxes.length + remainingVectors.length <= 50 &&
+    remainingVectors.every(({ box }, i) =>
+      remainingVectors
+        .slice(i + 1)
+        .every(
+          ({ box: other }) =>
+            Math.min(right(box), right(other)) - Math.max(box.x, other.x) <=
+              0.5 ||
+            Math.min(bottom(box), bottom(other)) - Math.max(box.y, other.y) <=
+              0.5
+        )
+    )
+  ) {
+    // Separate graphics can be in different transparency groups. A crop
+    // over their combined bounds may paint an opaque paper backdrop over
+    // a heading after the heading moves in Word. Keep each patch local.
+    for (const vector of remainingVectors) {
+      const padX = vector.box.width <= 3 ? 2 : 0;
+      const padY = vector.box.height <= 3 ? 2 : 0;
+      imageBoxes.push({
+        x: vector.box.x - padX,
+        y: vector.box.y - padY,
+        width: vector.box.width + 2 * padX,
+        height: vector.box.height + 2 * padY,
+        vectorOperations: [vector.index],
+        behindText: true,
+      });
+    }
+  } else if (remainingVectors.length)
     imageBoxes.push({
       ...bounds(remainingVectors.map((entry) => entry.box)),
       vectorOperations: remainingVectors.map((entry) => entry.index),
@@ -1312,6 +1375,7 @@ export async function captureFigures(
           inFooter: box.inFooter,
           formControl: box.formControl,
           textBackgroundFor: box.textBackgroundFor,
+          ...(box.lineAnchoredBackground && { lineAnchoredBackground: true }),
           overlay:
             box.overlay ||
             (!box.fullContent &&

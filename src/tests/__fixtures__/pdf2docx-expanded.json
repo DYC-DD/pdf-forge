@@ -2095,5 +2095,210 @@
         "maxPositionError": 6
       }
     ]
+  },
+  {
+    "id": "cfpb-loan-estimate",
+    "pages": [2],
+    "maximumOcrPages": 0,
+    "title": "CFPB fixed-rate Loan Estimate H-24(B), completed form first page",
+    "url": "https://files.consumerfinance.gov/f/201403_cfpb_loan-estimate_fixed-rate-loan-sample-H24B.pdf",
+    "sha256": "243551dbce6362e616328924eaf5b1818b734883d43ec91a73c160e5da52b385",
+    "sourceBytes": 73870,
+    "sourcePageCount": 4,
+    "minimumEditableCharacters": 1594,
+    "expectedText": [
+      "Loan Estimate",
+      "Loan Terms",
+      "Projected Payments",
+      "Costs at Closing",
+      "Estimated Cash to Close",
+      "$16,054"
+    ],
+    "requiredBoldText": [
+      "Loan Terms",
+      "Projected Payments",
+      "Costs at Closing"
+    ],
+    "qualityNotes": "官方示範填表。人工核對原 PDF 第2頁的三處黑底白字、貸款條件、左右年度金額及結尾貸款編號。保留三個章節的可編輯文字及與圓角底圖的相對位置。來源抽取1,606字元含12個疑似重疊模板字元，文字門檻扣除這些額外字元。原稿單頁，溢頁仍記失敗。",
+    "renderChecks": [
+      {
+        "page": 2,
+        "text": "Loan Estimate",
+        "maxPositionError": 6
+      },
+      {
+        "page": 2,
+        "text": "Loan Amount",
+        "maxPositionError": 6
+      },
+      {
+        "page": 2,
+        "text": "Payment Calculation",
+        "maxPositionError": 6
+      },
+      {
+        "page": 2,
+        "text": "Estimated Cash to Close",
+        "maxPositionError": 6
+      }
+    ],
+    "backgroundChecks": [
+      {
+        "page": 2,
+        "text": "Loan Terms",
+        "exactText": true,
+        "allowPageShift": true,
+        "sourceBox": {
+          "x": 42,
+          "y": 204,
+          "width": 144,
+          "height": 18
+        },
+        "maxPositionError": 3
+      },
+      {
+        "page": 2,
+        "text": "Projected Payments",
+        "exactText": true,
+        "allowPageShift": true,
+        "sourceBox": {
+          "x": 42,
+          "y": 414,
+          "width": 144,
+          "height": 18
+        },
+        "maxPositionError": 3
+      },
+      {
+        "page": 2,
+        "text": "Costs at Closing",
+        "exactText": true,
+        "allowPageShift": true,
+        "sourceBox": {
+          "x": 42,
+          "y": 658,
+          "width": 144,
+          "height": 18
+        },
+        "maxPositionError": 3
+      }
+    ]
+  },
+  {
+    "id": "cra-td1-2026",
+    "pages": [1],
+    "maximumOcrPages": 0,
+    "title": "CRA 2026 TD1 Personal Tax Credits Return, first page",
+    "url": "https://www.canada.ca/content/dam/cra-arc/formspubs/pbg/td1/td1-26e.pdf",
+    "sha256": "261619f28cd17f4fdce2a284c368115949fe26673d6d2143a51af44c091846cc",
+    "sourceBytes": 71792,
+    "sourcePageCount": 2,
+    "minimumEditableCharacters": 5103,
+    "minimumTables": 1,
+    "minimumLargestTableRows": 15,
+    "minimumDigitCells": 15,
+    "expectedText": [
+      "2026 Personal Tax Credits Return",
+      "Social insurance number",
+      "Basic personal amount",
+      "TOTAL CLAIM AMOUNT"
+    ],
+    "qualityNotes": "加拿大稅務局空白表單。人工核對首頁四欄姓名／日期／員工編號、第二列地址與證件欄、13項金額表和雙語頁尾。明細與金額欄須保留可編輯表格列。核對郵遞區號與社會保險號碼共十五格，頁首定位仍待改善。",
+    "renderChecks": [
+      {
+        "page": 1,
+        "text": "2026 Personal Tax Credits Return",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "Social insurance number",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "TOTAL CLAIM AMOUNT",
+        "maxPositionError": 6
+      }
+    ]
+  },
+  {
+    "id": "cra-t1213-2026",
+    "title": "CRA 2026 T1213 Request to Reduce Tax Deductions at Source, first page",
+    "url": "https://www.canada.ca/content/dam/cra-arc/formspubs/pbg/t1213/t1213-26e.pdf",
+    "sha256": "13926b09fc85acca7737c47d56c2aaa3e05e22acd8c4ad4640f7f79907e995ae",
+    "sourceBytes": 71420,
+    "sourcePageCount": 2,
+    "pages": [1],
+    "minimumEditableCharacters": 2726,
+    "maximumOcrPages": 0,
+    "minimumTables": 1,
+    "minimumDigitCells": 15,
+    "expectedText": [
+      "Request to Reduce Tax Deductions at Source",
+      "Social insurance number",
+      "Postal code",
+      "Employment expenses"
+    ],
+    "qualityNotes": "人工核對首張表頭、識別欄、郵遞區號六格、社會保險號碼九格、多段細字、四個扣除額欄及雙語頁尾。下方受款人欄另有獨立短線，與其他金額欄仍待重建。",
+    "renderChecks": [
+      {
+        "page": 1,
+        "text": "Request to Reduce Tax Deductions at Source",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "Social insurance number",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "Postal code",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "Employment expenses",
+        "maxPositionError": 6
+      }
+    ]
+  },
+  {
+    "id": "cra-t1-on-2025",
+    "title": "CRA Ontario 2025 T1 Income Tax and Benefit Return, first page",
+    "url": "https://www.canada.ca/content/dam/cra-arc/formspubs/pbg/5006-r/5006-r-25e.pdf",
+    "sha256": "2d8c3d8e2e4c3ef0e962936134186306fb758cec3a971448f1c10dfbe406cff8",
+    "sourceBytes": 97150,
+    "sourcePageCount": 8,
+    "pages": [1],
+    "minimumEditableCharacters": 2020,
+    "maximumOcrPages": 0,
+    "minimumTables": 2,
+    "expectedText": [
+      "Income Tax and Benefit Return",
+      "Social insurance number (SIN)",
+      "Date of birth",
+      "Residence information",
+      "Do not use this area."
+    ],
+    "qualityNotes": "人工核對灰底、證件號碼、兩個日期、郵遞區號、婚姻狀態和頁底稅務專用格。細線規則的反例，這些填寫格在長文字區內且與外框分離，目前保留頁數與本文，格線待改善。",
+    "renderChecks": [
+      {
+        "page": 1,
+        "text": "Income Tax and Benefit Return",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "Date of birth",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "Residence information",
+        "maxPositionError": 6
+      }
+    ]
   }
 ]

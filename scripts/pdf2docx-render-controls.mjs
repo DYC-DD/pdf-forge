@@ -42,7 +42,9 @@ async function checkRenderedImages(
               (k) => !Number.isFinite(check.sourceBox[k])
             ) ||
             check.sourceBox.width <= 0 ||
-            check.sourceBox.height <= 0
+            check.sourceBox.height <= 0 ||
+            (check.allowPageShift !== undefined &&
+              typeof check.allowPageShift !== "boolean")
           : typeof check.fieldName !== "string" || !check.fieldName) ||
         !Number.isFinite(check.maxPositionError) ||
         check.maxPositionError < 0 ||
@@ -50,7 +52,7 @@ async function checkRenderedImages(
       ) {
         throw new Error("Invalid form control render check");
       }
-      const outputPage = selection.indexOf(check.page) + 1;
+      const selectedPage = selection.indexOf(check.page) + 1;
       const sp = await original.getPage(check.page);
       const sv = sp.getViewport({ scale: 1 });
       let box;
@@ -104,14 +106,25 @@ async function checkRenderedImages(
           `Source control label missing or ambiguous: ${check.text}`
         );
       let error = Infinity;
-      if (outputPage > 0 && outputPage <= converted.numPages) {
-        const rp = await converted.getPage(outputPage),
-          rv = rp.getViewport({ scale: 1 });
-        const renderLabels = await labels(rp, rv, true);
-        if (renderLabels.length === 1) {
+      if (selectedPage > 0 && selectedPage <= converted.numPages) {
+        // Some forms still overflow. Check whether the background follows its
+        // label independently of the existing page-count and position checks.
+        const outputPages =
+          background && check.allowPageShift
+            ? Array.from({ length: converted.numPages }, (_, i) => i + 1)
+            : [selectedPage];
+        const matches = [];
+        for (const outputPage of outputPages) {
+          const rp = await converted.getPage(outputPage);
+          const rv = rp.getViewport({ scale: 1 });
+          for (const label of await labels(rp, rv, true))
+            matches.push({ outputPage, rp, rv, label });
+        }
+        if (matches.length === 1) {
+          const { outputPage, rp, rv, label } = matches[0];
           const target = {
-            x: renderLabels[0][0] + box.x - sourceLabels[0][0],
-            y: renderLabels[0][1] + box.y - sourceLabels[0][1],
+            x: label[0] + box.x - sourceLabels[0][0],
+            y: label[1] + box.y - sourceLabels[0][1],
           };
           const ops = await rp.getOperatorList();
           let matrix = [1, 0, 0, 1, 0, 0];

@@ -225,7 +225,8 @@ class Writer {
     left = 0,
     availableWidth = 0,
     pageImages: ImageBlock[] = [],
-    frame?: IFrameOptions
+    frame?: IFrameOptions,
+    preserveCellSpacing = false
   ): WordParagraph {
     const sourceStarts = paragraph.runs.filter(
       (run, index) => index === 0 || run.sourceLineStart
@@ -503,9 +504,13 @@ class Writer {
               offset: emu(image.x - (inCell ? left : 0)),
             },
             verticalPosition: {
-              relative: VerticalPositionRelativeFrom.PARAGRAPH,
+              relative: image.lineAnchoredBackground
+                ? VerticalPositionRelativeFrom.LINE
+                : VerticalPositionRelativeFrom.PARAGRAPH,
               offset: emu(
-                (inCell ? 0 : Math.min(paragraph.before, 144)) +
+                (inCell || image.lineAnchoredBackground
+                  ? 0
+                  : Math.min(paragraph.before, 144)) +
                   image.y -
                   paragraph.y
               ),
@@ -687,7 +692,7 @@ class Writer {
                 : undefined,
           },
       spacing: {
-        before: inCell ? 0 : positive(paragraph.before),
+        before: inCell && !preserveCellSpacing ? 0 : positive(paragraph.before),
         after: positive(
           Math.max(
             0,
@@ -823,35 +828,53 @@ class Writer {
                         : cell.rotation === 90
                           ? TextDirection.TOP_TO_BOTTOM_RIGHT_TO_LEFT
                           : undefined,
-                    borders: table.borderless
+                    borders: cell.borders
                       ? Object.fromEntries(
-                          ["top", "bottom"].map((edge) => {
-                            const rule = table.horizontalBorders?.find(
-                              (rule) =>
-                                rule.boundary ===
-                                (edge === "top" ? row : row + cell.rowSpan)
-                            );
-                            return [
-                              edge,
-                              rule
-                                ? {
-                                    style: BorderStyle.SINGLE,
-                                    color: rule.color,
-                                    size: Math.max(
-                                      2,
-                                      Math.round(rule.thickness * 8)
-                                    ),
-                                  }
-                                : noBorder,
-                            ];
-                          })
+                          Object.entries(cell.borders).map(([edge, source]) => [
+                            edge,
+                            source
+                              ? {
+                                  style: BorderStyle.SINGLE,
+                                  color: source.color,
+                                  size: Math.max(
+                                    2,
+                                    Math.round(source.thickness * 8)
+                                  ),
+                                }
+                              : noBorder,
+                          ])
                         )
-                      : undefined,
+                      : table.borderless
+                        ? Object.fromEntries(
+                            ["top", "bottom"].map((edge) => {
+                              const rule = table.horizontalBorders?.find(
+                                (rule) =>
+                                  rule.boundary ===
+                                  (edge === "top" ? row : row + cell.rowSpan)
+                              );
+                              return [
+                                edge,
+                                rule
+                                  ? {
+                                      style: BorderStyle.SINGLE,
+                                      color: rule.color,
+                                      size: Math.max(
+                                        2,
+                                        Math.round(rule.thickness * 8)
+                                      ),
+                                    }
+                                  : noBorder,
+                              ];
+                            })
+                          )
+                        : undefined,
                     shading: cell.fill ? { fill: cell.fill } : undefined,
                     verticalAlign:
                       cell.verticalAlign === "center"
                         ? VerticalAlignTable.CENTER
-                        : VerticalAlignTable.TOP,
+                        : cell.verticalAlign === "bottom"
+                          ? VerticalAlignTable.BOTTOM
+                          : VerticalAlignTable.TOP,
                     margins: {
                       top: 0,
                       bottom: 0,
@@ -880,17 +903,35 @@ class Writer {
                                 )
                             ).reduce((sum, width) => sum + width, 0) -
                               (cell.padding?.left ?? 3) -
-                              (cell.padding?.right ?? 3)
+                              (cell.padding?.right ?? 3),
+                            [],
+                            undefined,
+                            cell.preserveParagraphSpacing
                           )
                         )
                       : [
                           new WordParagraph({
                             children: [],
+                            ...(cell.inputStyle && {
+                              alignment:
+                                cell.inputStyle.align === "center"
+                                  ? AlignmentType.CENTER
+                                  : AlignmentType.RIGHT,
+                              run: {
+                                font: this.fonts.resolve(cell.inputStyle.font)
+                                  .ascii,
+                                size: Math.round(cell.inputStyle.size * 2),
+                              },
+                            }),
                             spacing: {
                               before: 0,
                               after: 0,
-                              line: 1,
-                              lineRule: LineRuleType.EXACT,
+                              line: cell.inputStyle
+                                ? positive(cell.inputStyle.size * 1.2)
+                                : 1,
+                              lineRule: cell.inputStyle
+                                ? LineRuleType.AT_LEAST
+                                : LineRuleType.EXACT,
                             },
                           }),
                         ],
@@ -1239,6 +1280,10 @@ export async function exportDocx(
           index &&
           (!blocks.length ||
             blocks[0].before > 1 ||
+            (blocks[0].kind === "paragraph" &&
+              blocks[0].backgroundImages?.some(
+                (image) => image.lineAnchoredBackground
+              )) ||
             blocks[0].kind === "table" ||
             // A rule has no inline runs to carry the column break.
             blocks[0].kind === "rule" ||
@@ -1257,6 +1302,28 @@ export async function exportDocx(
             })
           );
         for (const [blockIndex, block] of blocks.entries()) {
+          const labelGap =
+            block.kind === "paragraph" &&
+            block.backgroundImages?.some(
+              (image) => image.lineAnchoredBackground
+            )
+              ? positive(block.before)
+              : 0;
+          // Readers disagree about whether line-relative drawings include
+          // space-before. Reserve that gap before the label's own paragraph.
+          if (labelGap)
+            children.push(
+              new WordParagraph({
+                children: [],
+                spacing: {
+                  before: 0,
+                  after: 0,
+                  line: labelGap,
+                  lineRule: LineRuleType.EXACT,
+                },
+                keepNext: true,
+              })
+            );
           if (
             (block.kind === "table" || block.kind === "image-row") &&
             // Word merges adjacent tables without an intervening paragraph,
@@ -1277,7 +1344,7 @@ export async function exportDocx(
             );
           children.push(
             writer.block(
-              block,
+              labelGap ? { ...block, before: 0 } : block,
               columnWidth,
               columnLeft,
               index > 0 && blockIndex === 0 && !separateColumnBreak
