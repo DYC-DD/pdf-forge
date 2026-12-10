@@ -112,6 +112,44 @@ export function createFontResolver(ctx = context()) {
   return { resolve, measure };
 }
 
+/** OCR measures visible ink. A final full-width stop has about half an em
+ * of trailing space. Keep that advance when the line has room for it. */
+export function scanCharacterSpacing(
+  run: TextRun,
+  available: number,
+  measured: number | undefined
+): number | undefined {
+  if (
+    !run.width ||
+    !/^[\p{Script=Han}、。，：（）(): ,.%A-Za-z0-9]+$/u.test(run.text)
+  )
+    return;
+  const chars = Array.from(run.text);
+  if (chars.filter((c) => /\p{Script=Han}/u.test(c)).length < 4) return;
+  const em = Math.round(run.size * 2) / 2;
+  // Estimate advances in em units when a substitute font cannot be measured.
+  const natural =
+    measured ??
+    chars.reduce((width, c) => {
+      const advance = eastAsian.test(c)
+        ? 1
+        : /[0-9]/u.test(c)
+          ? 0.5
+          : /[A-Za-z%]/u.test(c)
+            ? 0.65
+            : 1 / 3;
+      return width + advance * em;
+    }, 0);
+  const trailing = /[。、，：]$/u.test(run.text) ? em / 2 : 0;
+  const target = Math.min(available, run.width + trailing);
+  const extra = (target - natural) / chars.length;
+  // Latin and digit widths vary more between substitute fonts. Leave more
+  // room for that variation, especially in long amounts and identifiers.
+  const limit = /[A-Za-z0-9]/u.test(run.text) ? 0.1 : 0.2;
+  if (extra <= 0 || extra > em * limit) return;
+  return Math.floor(extra * 20) || undefined;
+}
+
 export function measuredScale(
   run: TextRun,
   width: number,

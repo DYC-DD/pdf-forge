@@ -45,6 +45,14 @@ export function deskewScan(canvas: HTMLCanvasElement): number {
     context.getImageData(0, 0, canvas.width, canvas.height)
   );
   if (!angle) return 0;
+  rotateScan(canvas, angle);
+  return angle;
+}
+
+/** Apply the same alignment to the composite scan and its paper layer. */
+export function rotateScan(canvas: HTMLCanvasElement, angle: number): void {
+  const context = canvas.getContext("2d");
+  if (!context || !angle) return;
   const copy = document.createElement("canvas");
   copy.width = canvas.width;
   copy.height = canvas.height;
@@ -60,5 +68,4 @@ export function deskewScan(canvas: HTMLCanvasElement): number {
   } finally {
     copy.width = copy.height = 0;
   }
-  return angle;
 }

@@ -14,6 +14,10 @@ import {
   retainUncertainScan,
 } from "../features/pdf2docx/lib/scanFallback";
 import { createScanFontMatcher } from "../features/pdf2docx/lib/scanFont";
+import {
+  hasOverprintedInk,
+  normalizeScanPaper,
+} from "../features/pdf2docx/lib/scanLayers";
 import { normalizeOversizedScan } from "../features/pdf2docx/lib/scanPageSize";
 import type { RawPage, TextSpan } from "../features/pdf2docx/types";
 
@@ -364,12 +368,274 @@ describe("scan region fidelity", () => {
     expect(xml.match(/<wp:anchor /g)).toHaveLength(1);
     expect(xml).not.toContain("w:txbxContent");
   });
+  it.each([
+    "closed",
+    "open",
+    "missing line",
+    "crossing seal",
+    "continued",
+  ] as const)(
+    "checks each cell before replacing a %s scan grid",
+    async (mode) => {
+      const { canvas, context } = fixture();
+      vi.stubGlobal("document", {
+        createElement: () => {
+          const crop = createCanvas(1, 1);
+          return Object.assign(crop, {
+            toBlob: (callback: (blob: Blob) => void) =>
+              callback(new Blob([new Uint8Array(crop.toBuffer("image/png"))])),
+          });
+        },
+      });
+      context.fillStyle = "#e2f3d8";
+      context.fillRect(0, 0, 600, 800);
+      const paper = context.getImageData(
+        0,
+        0,
+        600,
+        800
+      ) as unknown as ImageData;
+      const raw = page([]);
+      raw.source = "ocr";
+      context.fillStyle = "black";
+      for (const y of [100, 130, 160, 190]) {
+        const x = y === 160 ? 210 : 90;
+        context.fillRect(x, y, 390 - x, 1);
+        raw.rules.push({ x1: x, x2: 390, y1: y, y2: y });
+      }
+      for (const x of [90, 210, 390]) {
+        if (mode !== "open" || x !== 390) context.fillRect(x, 100, 1, 90);
+        raw.rules.push({ x1: x, x2: x, y1: 100, y2: 190 });
+      }
+      // Short header divider, a vertically merged label, and an empty input.
+      context.fillRect(300, 100, 1, 30);
+      if (mode === "missing line") context.fillRect(90, 145, 120, 1);
+      if (mode === "continued") {
+        context.fillRect(90, 190, 1, 20);
+        context.fillRect(390, 190, 1, 20);
+      }
+      context.fillStyle = "#990000";
+      context.fillRect(130, 96, 8, mode === "crossing seal" ? 10 : 5);
+      context.fillStyle = "black";
+      for (const [text, x, y] of [
+        ["Code", 110, 109],
+        ["Rate", 224, 109],
+        ["Item", 110, 150],
+        ["Uncertain", 225, 140],
+      ] as const) {
+        context.fillRect(x, y, 23, 10);
+        raw.spans.push(
+          span(text, x, y, {
+            width: 24,
+            source: "ocr",
+            confidence: text === "Uncertain" ? 20 : 98,
+          })
+        );
+      }
+      const original = context.getImageData(
+        0,
+        0,
+        600,
+        800
+      ) as unknown as ImageData;
+      const ink = context.getImageData(0, 0, 600, 800) as unknown as ImageData;
+      normalizeScanPaper(ink, paper);
+      await retainUncertainScan(
+        canvas as unknown as HTMLCanvasElement,
+        original,
+        1,
+        raw,
+        undefined,
+        "layered",
+        { paper, ink }
+      );
+      const model = analyzeLayout([raw]);
+      expect(model.stats.tables).toBe(mode === "closed" ? 1 : 0);
+      if (mode !== "closed") return;
+      expect(model.stats.characters).toBe(12);
+      expect(model.stats.images).toBe(2);
+      const zip = await JSZip.loadAsync(
+        await (
+          await exportDocx(model, { preservePageBreaks: true })
+        ).arrayBuffer()
+      );
+      const xml = await zip.file("word/document.xml")!.async("string");
+      expect(xml).toContain("<w:tbl>");
+      expect(xml).toContain('w:gridSpan w:val="2"');
+      expect(xml).toContain('w:vMerge w:val="restart"');
+      expect(xml).toContain("Rate");
+      expect(xml).not.toContain("Uncertain");
+      expect(xml.match(/<wp:inline /g)).toHaveLength(1);
+      expect(context.getImageData(115, 113, 1, 1).data[0]).toBe(226);
+      expect(context.getImageData(131, 100, 1, 1).data[0]).toBe(153);
+    }
+  );
   it("keeps an entire row when OCR omitted ink at the end", () => {
     const { raw, context } = fixture();
     context.fillRect(250, 52, 10, 8);
     expect(
       editableScanLines(raw, context.getImageData(0, 0, 600, 800), 1)
     ).toEqual([]);
+  });
+  it.each([
+    [60, 80, "#badfea"],
+    [315, 620, "#f1bda8"],
+    [115, 260, "#cccccc"],
+  ] as const)(
+    "restores the actual paper behind ink at %i,%i on %s",
+    async (x, y, tint) => {
+      const { raw, canvas, context } = fixture();
+      const pixels = () =>
+        context.getImageData(0, 0, 600, 800) as unknown as ImageData;
+      context.fillStyle = "white";
+      context.fillRect(0, 0, 600, 800);
+      context.fillStyle = tint;
+      context.fillRect(x + 12, y - 10, 90, 40);
+      const paper = pixels();
+      context.fillStyle = "black";
+      context.fillRect(x + 20, y + 2, 12, 8);
+      context.fillRect(x + 80, y + 2, 12, 8);
+      const original = pixels(),
+        ink = pixels();
+      expect(hasOverprintedInk(original, paper, 1)).toBe(true);
+      expect(hasOverprintedInk(original, original, 1)).toBe(false);
+      raw.spans = [
+        span("Field notes", x, y, { source: "ocr", confidence: 98 }),
+      ];
+      expect(editableScanLines(raw, original, 1, "layered")).toEqual([]);
+      normalizeScanPaper(ink, paper);
+      await retainUncertainScan(
+        canvas as unknown as HTMLCanvasElement,
+        original,
+        1,
+        raw,
+        undefined,
+        "layered",
+        { paper, ink }
+      );
+      expect(raw.spans[0].rasterized).toBe(false);
+      expect(Buffer.from(pixels().data).equals(Buffer.from(paper.data))).toBe(
+        true
+      );
+    }
+  );
+  it("detects tint around white knockouts but ignores a distant colored logo", () => {
+    const { context } = fixture();
+    const pixels = () =>
+      context.getImageData(0, 0, 600, 800) as unknown as ImageData;
+    context.fillStyle = "white";
+    context.fillRect(0, 0, 600, 800);
+    context.fillStyle = "#d7b7c9";
+    context.fillRect(300, 400, 120, 90);
+    const distant = pixels();
+    context.fillRect(24, 24, 90, 48);
+    context.fillStyle = "white";
+    context.fillRect(29, 29, 32, 3);
+    const nearby = pixels();
+    context.fillStyle = "black";
+    context.fillRect(29, 29, 32, 3);
+    const full = pixels();
+    expect(hasOverprintedInk(full, nearby, 2)).toBe(true);
+    expect(hasOverprintedInk(full, distant, 2)).toBe(false);
+  });
+  it("preserves embedded dark type, colored foreground and doubtful hanging continuations", async () => {
+    const { raw, canvas, context } = fixture();
+    const pixels = () =>
+      context.getImageData(0, 0, 600, 800) as unknown as ImageData;
+    context.fillStyle = "#d4ead0";
+    context.fillRect(0, 0, 600, 800);
+    context.fillStyle = "black";
+    context.fillRect(125, 52, 8, 8);
+    const paper = pixels();
+    for (const y of [100, 150, 168, 220]) context.fillRect(155, y + 2, 8, 8);
+    // A tiny colored mark in the restoration padding must also survive.
+    context.fillStyle = "red";
+    context.fillRect(126, 98, 2, 2);
+    const original = pixels(),
+      ink = pixels();
+    normalizeScanPaper(ink, paper);
+    const word = (text: string, x: number, y: number, confidence = 98) =>
+      span(text, x, y, { source: "ocr", confidence, width: 140 });
+    raw.rules = [{ x1: 100, x2: 100, y1: 10, y2: 300 }];
+    raw.spans = [
+      word("Printed on paper", 120, 50),
+      word("Signed", 120, 100),
+      { ...word("Side", 12, 150), width: 30 },
+      word("(3) Missing text", 120, 150, 35),
+      { ...word("ending.", 150, 168), width: 55 },
+      word("Independent", 120, 220),
+    ];
+    await retainUncertainScan(
+      canvas as unknown as HTMLCanvasElement,
+      original,
+      1,
+      raw,
+      undefined,
+      "layered",
+      { paper, ink }
+    );
+    expect(raw.spans.map((s) => s.rasterized)).toEqual([
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+    ]);
+    expect(context.getImageData(156, 170, 1, 1).data[0]).toBe(0);
+    expect(context.getImageData(126, 98, 1, 1).data[1]).toBe(0);
+  });
+  it("limits layered scan ink checks to the writing area bounded by full-height rules", () => {
+    const { raw, context } = fixture();
+    context.fillRect(270, 50, 2, 12);
+    context.fillRect(290, 52, 10, 8);
+    const image = context.getImageData(0, 0, 600, 800);
+    const divider = { x1: 271, x2: 271, y1: 30, y2: 80 };
+    raw.rules = [divider];
+    expect(editableScanLines(raw, image, 1, "layered")).toEqual([
+      [raw.spans[0]],
+    ]);
+    expect(editableScanLines(raw, image, 1)).toEqual([]);
+    raw.rules = [{ ...divider, y2: 55 }];
+    expect(editableScanLines(raw, image, 1, "layered")).toEqual([]);
+    raw.rules = [divider];
+    context.fillRect(245, 52, 10, 8);
+    expect(
+      editableScanLines(raw, context.getImageData(0, 0, 600, 800), 1, "layered")
+    ).toEqual([]);
+  });
+  it("keeps doubtful characters and incomplete clauses in a single scan background", async () => {
+    const { raw, canvas, context } = fixture();
+    const recognized = { source: "ocr" as const, confidence: 98 };
+    raw.spans = [
+      span("完整（文字）", 50, 50, recognized),
+      span("未完（下行", 50, 100, recognized),
+      span("This long line has a single doubtful digit", 50, 150, recognized),
+      span("8", 231, 150, { ...recognized, confidence: 5, width: 8 }),
+    ];
+    context.fillRect(52, 152, 5, 5);
+    context.fillRect(232, 152, 5, 5);
+    const image = context.getImageData(0, 0, 600, 800);
+    await retainUncertainScan(
+      canvas as unknown as HTMLCanvasElement,
+      image as unknown as ImageData,
+      1,
+      raw,
+      undefined,
+      "layered"
+    );
+    expect(raw.spans.map((s) => s.rasterized)).toEqual([
+      false,
+      true,
+      true,
+      true,
+    ]);
+    expect(raw.figures.map((figure) => figure.role)).toEqual([
+      "scan-background",
+    ]);
+    expect(context.getImageData(53, 53, 1, 1).data[0]).toBe(255);
+    expect(context.getImageData(53, 103, 1, 1).data[0]).toBe(0);
+    expect(context.getImageData(233, 153, 1, 1).data[0]).toBe(0);
   });
   it("keeps paragraphs atomic when using the original page as a background", async () => {
     const { raw, canvas, context } = fixture();

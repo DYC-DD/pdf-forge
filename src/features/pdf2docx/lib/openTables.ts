@@ -8,6 +8,136 @@ import {
   vertical,
 } from "./geometry";
 import { buildLines, groupParagraphs } from "./paragraphs";
+import { detectTables } from "./tables";
+
+// Some borderless forms draw a separate horizontal segment under every
+// cell. Repeated joins identify the columns even under a multiline header.
+function segmentedTables(rules: Rule[], spans: TextSpan[], size: number) {
+  const tables: TableModel[] = [];
+  const used = new Set<string>();
+  const rows = new Map<number, Rule[]>();
+  for (const rule of rules.filter(horizontal)) {
+    const y = Math.round(rule.y1 * 2);
+    if (!rows.has(y)) rows.set(y, []);
+    rows
+      .get(y)!
+      .push(rule.x1 < rule.x2 ? rule : { ...rule, x1: rule.x2, x2: rule.x1 });
+  }
+  const groups = new Map<string, Rule[][]>();
+  for (const row of rows.values()) {
+    if (row.length < 3 || row.length > 40) continue;
+    row.sort((a, b) => a.x1 - b.x1);
+    if (
+      row.some(
+        (r, i) =>
+          r.x2 - r.x1 < size * 2 ||
+          (i > 0 && Math.abs(row[i - 1].x2 - r.x1) > 1)
+      )
+    )
+      continue;
+    const key = [...row.map((r) => r.x1), row[row.length - 1].x2]
+      .map(Math.round)
+      .join(",");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(row);
+  }
+  for (const group of groups.values()) {
+    if (group.length < 4 || group.length > 100) continue;
+    group.sort((a, b) => a[0].y1 - b[0].y1);
+    const first = group[0],
+      left = first[0].x1,
+      end = first[first.length - 1].x2;
+    const top = first[0].y1,
+      last = group[group.length - 1][0].y1;
+    const xs = [...first.map((r) => r.x1), end];
+    const within = spans.filter(
+      (s) =>
+        s.source === "pdf" &&
+        !used.has(s.id) &&
+        s.x >= left - 1 &&
+        right(s) <= end + 1
+    );
+    let start = top;
+    for (const span of within
+      .filter((s) => s.y < top - 1)
+      .sort((a, b) => b.y - a.y)) {
+      if (start - bottom(span) > size * 0.85) break;
+      start = Math.min(start, span.y);
+    }
+    if (
+      top - start < size * 0.7 ||
+      rules.some(
+        (r) =>
+          vertical(r) &&
+          r.x1 >= left - 1 &&
+          r.x1 <= end + 1 &&
+          Math.max(r.y1, r.y2) >= start &&
+          Math.min(r.y1, r.y2) <= last
+      )
+    )
+      continue;
+    const content = within.filter(
+      (s) => s.y >= start - 1 && bottom(s) <= last + 1
+    );
+    if (
+      spans.some(
+        (s) =>
+          s.x < end - 1 &&
+          right(s) > left + 1 &&
+          s.y < last - 1 &&
+          bottom(s) > start + 1 &&
+          (s.x < left - 1 ||
+            right(s) > end + 1 ||
+            s.y < start - 1 ||
+            bottom(s) > last + 1 ||
+            used.has(s.id))
+      ) ||
+      content.some(
+        (s) =>
+          xs.some((x) => s.x < x - 1 && right(s) > x + 1) ||
+          group.some(([r]) => s.y < r.y1 - 1 && bottom(s) > r.y1 + 1)
+      )
+    )
+      continue;
+    // Supply virtual edges only for cell assignment. Export exactly the
+    // horizontal strokes present in the source.
+    const grid = detectTables(
+      [
+        { x1: left, x2: end, y1: start, y2: start },
+        ...group.flat(),
+        ...xs.map((x) => ({ x1: x, x2: x, y1: start, y2: last })),
+      ],
+      content,
+      size
+    );
+    const table = grid.tables[0];
+    if (
+      !table ||
+      grid.used.size !== content.length ||
+      table.cells.length !== first.length * group.length ||
+      table.cells.some((cell) => !cell.paragraphs.length) ||
+      table.rows.some(
+        (_, row) =>
+          row > 0 &&
+          table.cells.filter(
+            (c) =>
+              c.row === row &&
+              c.paragraphs.some((p) => p.runs.some((r) => /\d/u.test(r.text)))
+          ).length < 2
+      )
+    )
+      continue;
+    table.borderless = true;
+    table.horizontalBorders = group.map(([rule], i) => ({
+      boundary: i + 1,
+      color: rule.color ?? "000000",
+      thickness: rule.thickness ?? 0.5,
+    }));
+    tables.push(table);
+    grid.used.forEach((id) => used.add(id));
+  }
+  return { tables, used };
+}
 
 // Academic numeric tables often have a header separator and a bottom rule,
 // but no vertical grid. Require repeated, aligned numeric rows between both
@@ -17,8 +147,7 @@ export function detectOpenTables(
   spans: TextSpan[],
   bodySize: number
 ) {
-  const tables: TableModel[] = [];
-  const used = new Set<string>();
+  const { tables, used } = segmentedTables(rules, spans, bodySize);
   const separators = rules
     .filter(horizontal)
     .filter((rule) => Math.abs(rule.x2 - rule.x1) > bodySize * 8)

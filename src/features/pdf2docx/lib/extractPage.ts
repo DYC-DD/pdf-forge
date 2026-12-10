@@ -16,12 +16,13 @@ import { transparentStamp } from "./imageAppearance";
 import { checkAbort, DOCX_LIMITS } from "./limits";
 import { deskewScan } from "./scanDeskew";
 import { retainUncertainScan } from "./scanFallback";
-import { detectTables } from "./tables";
+import { cellBounds, detectTables } from "./tables";
 import { applyTextAppearance, pdfFontName } from "./textAppearance";
 import { textBackgrounds, type BackgroundVector } from "./textBackgrounds";
 
 type Matrix = [number, number, number, number, number, number];
 type ImagePlacement = Box & {
+  bitmapKind?: "image" | "stencil";
   formControl?: boolean;
   textBackgroundFor?: string[];
   /** Keep a label background aligned to the text line across column breaks. */
@@ -88,6 +89,7 @@ export async function extractPage(
   };
   // Loading the operator list also resolves embedded font metadata used below.
   const operators = await page.getOperatorList();
+  const packedBorders = new Map<number, Rule[]>();
   checkAbort(signal);
   if (operators.fnArray.length > DOCX_LIMITS.operatorsPerPage)
     throw new Error(`第 ${page.pageNumber} 頁繪圖過於複雜，超過目前分析上限。`);
@@ -411,6 +413,7 @@ export async function extractPage(
         ...(paintState.blendMode === "multiply"
           ? { blendMode: "multiply" }
           : {}),
+        bitmapKind: op === OPS.paintImageMaskXObject ? "stencil" : "image",
         ...(index < operators.fnArray.indexOf(OPS.showText)
           ? { behindText: true }
           : {}),
@@ -496,6 +499,56 @@ export async function extractPage(
       );
       const paint = args[0];
       const extent = args[2] as number[] | undefined;
+      // Spreadsheet exporters often paint dozens of thin rectangles with
+      // one fill operation. Keep the operation as artwork unless the set
+      // actually forms a text-bearing grid below.
+      if (
+        (paint === OPS.fill || paint === OPS.eoFill) &&
+        !curved &&
+        paintState.opacity === 1 &&
+        paintState.blendMode === "source-over" &&
+        paintState.fill !== "FFFFFF" &&
+        subpaths.length > 1
+      ) {
+        const borders: Rule[] = [];
+        for (const path of subpaths) {
+          if (
+            path.rules.length !== 4 ||
+            path.rules.some((r, i) => {
+              const next = path.rules[(i + 1) % 4];
+              return (
+                r.x2 !== next.x1 ||
+                r.y2 !== next.y1 ||
+                (r.x1 !== r.x2 && r.y1 !== r.y2) ||
+                (r.x1 === r.x2) === (next.x1 === next.x2)
+              );
+            })
+          )
+            break;
+          const box = bounds(
+            path.rules.map((r) => ({ x: r.x1, y: r.y1, width: 0, height: 0 }))
+          );
+          const thickness = Math.min(box.width, box.height);
+          if (
+            thickness <= 0 ||
+            thickness > 2 ||
+            Math.max(box.width, box.height) < 8
+          )
+            break;
+          const cx = box.x + box.width / 2,
+            cy = box.y + box.height / 2;
+          borders.push({
+            packedBorder: true,
+            ...(box.width > box.height
+              ? { x1: box.x, x2: right(box), y1: cy, y2: cy }
+              : { x1: cx, x2: cx, y1: box.y, y2: bottom(box) }),
+            thickness,
+            color: paintState.fill,
+          });
+        }
+        if (borders.length === subpaths.length)
+          packedBorders.set(index, borders);
+      }
       // A colored rectangle starting at a glyph baseline can mark its
       // descender area. Keep its exact painted band instead of replacing it
       // with a text-colored Word underline just because it is <= 3 pt tall.
@@ -645,7 +698,8 @@ export async function extractPage(
               paintState.opacity === 1 &&
               paintState.blendMode === "source-over",
           });
-        else issue("background", "含非矩形填色圖形，請核對視覺配置。");
+        else if (!packedBorders.has(index))
+          issue("background", "含非矩形填色圖形，請核對視覺配置。");
       }
     } else if (
       op === OPS.paintImageXObjectRepeat ||
@@ -688,6 +742,47 @@ export async function extractPage(
           bottom(fill) >= bottom(span) - 0.5
       );
     if (/Wingdings/iu.test(span.font) && span.text === "l") span.text = "●";
+  }
+  if (packedBorders.size) {
+    const borders = [...packedBorders.values()].flat();
+    const grids =
+      borders.length + raw.rules.length <= DOCX_LIMITS.rulesPerPage
+        ? detectTables(
+            [...raw.rules, ...borders],
+            raw.spans.filter((s) => !s.hidden),
+            bodySize
+          ).tables
+        : [];
+    const cells = grids
+      .filter((t) => t.cells.filter((c) => c.paragraphs.length).length >= 4)
+      .flatMap((t) => t.cells.map((c) => cellBounds(t, c)));
+    // A decorative strip inside a cell is still artwork. Account for the
+    // full length of every painted strip before consuming the operation.
+    const followsEdges = (rule: Rule) => {
+      const horizontal = rule.y1 === rule.y2;
+      const position = horizontal ? rule.y1 : rule.x1;
+      let covered = horizontal ? rule.x1 : rule.y1;
+      const end = horizontal ? rule.x2 : rule.y2;
+      const edges = cells
+        .filter(
+          (box) =>
+            Math.abs((horizontal ? box.y : box.x) - position) <= 2 ||
+            Math.abs((horizontal ? bottom(box) : right(box)) - position) <= 2
+        )
+        .sort((a, b) => (horizontal ? a.x - b.x : a.y - b.y));
+      for (const box of edges) {
+        if ((horizontal ? box.x : box.y) > covered + 2) break;
+        covered = Math.max(covered, horizontal ? right(box) : bottom(box));
+        if (covered >= end - 2) return true;
+      }
+      return false;
+    };
+    if (borders.every(followsEdges)) {
+      raw.rules.push(...borders);
+      for (let i = vectorCandidates.length - 1; i >= 0; i--)
+        if (packedBorders.has(vectorCandidates[i].index))
+          vectorCandidates.splice(i, 1);
+    } else issue("background", "含非矩形填色圖形，請核對視覺配置。");
   }
   const { tables } = detectTables(
     raw.rules,
@@ -775,18 +870,7 @@ export async function extractPage(
   const illustratedCells: Box[] = [];
   for (const table of tables) {
     for (const cell of table.cells) {
-      const box = {
-        x:
-          table.x +
-          table.columns.slice(0, cell.column).reduce((a, b) => a + b, 0),
-        y: table.y + table.rows.slice(0, cell.row).reduce((a, b) => a + b, 0),
-        width: table.columns
-          .slice(cell.column, cell.column + cell.columnSpan)
-          .reduce((a, b) => a + b, 0),
-        height: table.rows
-          .slice(cell.row, cell.row + cell.rowSpan)
-          .reduce((a, b) => a + b, 0),
-      };
+      const box = cellBounds(table, cell);
       if (
         box.width * box.height > raw.width * raw.height * 0.05 ||
         encodedCells.some((region) => containsBox(region, box, 1))
@@ -916,6 +1000,7 @@ export async function renderPage(
     textOperations?: number[];
     vectorOperations?: number[];
     includeImages?: boolean;
+    omitStencils?: boolean;
   }
 ): Promise<{ canvas: HTMLCanvasElement; scale: number }> {
   checkAbort(signal);
@@ -986,7 +1071,14 @@ export async function renderPage(
     if (!list) throw new Error("無法安全擷取 PDF 圖層，請更新轉換工具後重試。");
     for (let i = decisions.length; i <= index; i++) {
       const op = list.fnArray[i];
-      if (excluded.has(op)) {
+      if (options?.omitStencils) {
+        // Replay the same page, including clips and transforms, without the
+        // foreground masks. PDF.js can batch repeated masks during rendering.
+        decisions[i] =
+          op !== OPS.paintImageMaskXObject &&
+          op !== OPS.paintImageMaskXObjectRepeat &&
+          op !== OPS.paintImageMaskXObjectGroup;
+      } else if (excluded.has(op)) {
         const ordinal = renderCounts.get(op) ?? 0;
         renderCounts.set(op, ordinal + 1);
         decisions[i] =
@@ -1006,7 +1098,7 @@ export async function renderPage(
     canvasContext: canvas.getContext("2d", { alpha: true })!,
     viewport,
     background: isolated ? "rgba(0,0,0,0)" : "#ffffff",
-    operationsFilter: operators ? filter : undefined,
+    operationsFilter: operators || options?.omitStencils ? filter : undefined,
   });
   const abort = () => task.cancel();
   signal?.addEventListener("abort", abort, { once: true });

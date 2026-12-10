@@ -2300,5 +2300,181 @@
         "maxPositionError": 6
       }
     ]
+  },
+  {
+    "id": "camelot-transport",
+    "url": "https://raw.githubusercontent.com/camelot-dev/camelot/master/docs/_static/pdf/foo.pdf",
+    "sha256": "7d6c24e45b38375e322419281cee1335ddb97e00fc86abe9f22afcd8b42e6d82",
+    "sourcePageCount": 1,
+    "pages": [1],
+    "expectedText": [],
+    "title": "Camelot – simulated fuel savings",
+    "minimumEditableCharacters": 2258,
+    "minimumTables": 1,
+    "minimumLargestTableRows": 7,
+    "minimumLargestTableColumns": 7,
+    "expectedCells": [
+      {
+        "table": 1,
+        "row": 1,
+        "column": 4,
+        "text": "Percent Fuel Savings",
+        "columnSpan": 4
+      },
+      {
+        "table": 1,
+        "row": 3,
+        "column": 1,
+        "text": "2012_2"
+      },
+      {
+        "table": 1,
+        "row": 7,
+        "column": 7,
+        "text": "0.5%"
+      }
+    ],
+    "qualityNotes": "核對雙層欄名、跨四欄的節油率標題、識別碼底線與最後一欄百分比。",
+    "renderChecks": [
+      {
+        "page": 1,
+        "text": "Percent Fuel Savings",
+        "maxPositionError": 6
+      }
+    ],
+    "minimumModelCharacters": 2259
+  },
+  {
+    "id": "uk-registration",
+    "url": "https://assets.publishing.service.gov.uk/media/67ff7f88ed87b8160854677e/Registration_service_fees.pdf",
+    "sha256": "23111cf7b286ad3fa7f659f357d53970e5024110e56f30fbf01ef39ceeba1720",
+    "sourcePageCount": 18,
+    "pages": [2, 5],
+    "expectedText": [],
+    "title": "HM Land Registry – registration services fees",
+    "minimumEditableCharacters": 2768,
+    "minimumTables": 2,
+    "minimumLargestTableRows": 7,
+    "minimumLargestTableColumns": 5,
+    "expectedCells": [
+      {
+        "table": 1,
+        "row": 7,
+        "column": 5,
+        "text": "£830"
+      },
+      {
+        "table": 2,
+        "row": 6,
+        "column": 4,
+        "text": "£305"
+      }
+    ],
+    "qualityNotes": "核對第 2、5 頁多行表頭、分段橫線、兩種級距的末列金額與欄位。",
+    "renderChecks": [
+      {
+        "page": 2,
+        "text": "£830",
+        "maxPositionError": 6
+      },
+      {
+        "page": 5,
+        "text": "Scale 2 fees",
+        "maxPositionError": 6
+      }
+    ],
+    "minimumModelCharacters": 2770
+  },
+  {
+    "id": "taichung-fees",
+    "url": "https://www.finance.taichung.gov.tw/media/1396363/114%E5%B9%B4%E5%BA%A6%E6%9C%AC%E5%BA%9C%E5%90%84%E6%A9%9F%E9%97%9C%E6%94%B6%E8%B2%BB%E9%A0%85%E7%9B%AE%E6%9A%A8%E6%AA%A2%E8%A8%8E%E8%AA%BF%E6%95%B4%E6%94%B6%E8%B2%BB%E5%9F%BA%E6%BA%96%E7%B8%BE%E6%95%88%E8%A1%A8.pdf",
+    "sha256": "e2d45b287dacead01e50b8f831da4b1d31a3c214c789cd16505942863ad215e4",
+    "sourcePageCount": 31,
+    "pages": [1],
+    "expectedText": [],
+    "title": "臺中市政府 114 年度收費項目暨檢討調整收費基準績效表",
+    "minimumEditableCharacters": 880,
+    "minimumTables": 1,
+    "minimumLargestTableRows": 18,
+    "minimumLargestTableColumns": 7,
+    "expectedCells": [
+      {
+        "table": 1,
+        "row": 2,
+        "column": 6,
+        "text": "104.09.23",
+        "rowSpan": 2
+      },
+      {
+        "table": 1,
+        "row": 5,
+        "column": 4,
+        "text": "戶政規費收費標準",
+        "rowSpan": 13
+      },
+      {
+        "table": 1,
+        "row": 18,
+        "column": 7,
+        "text": "中央法規"
+      }
+    ],
+    "qualityNotes": "核對第一頁七欄、十八列、跨十三列法令依據、日期及末列備註。",
+    "renderChecks": [
+      {
+        "page": 1,
+        "text": "104.09.23",
+        "maxPositionError": 6
+      },
+      {
+        "page": 1,
+        "text": "112.09.12",
+        "maxPositionError": 6
+      }
+    ],
+    "minimumModelCharacters": 881
+  },
+  {
+    "id": "w3c-complex",
+    "url": "https://www.w3.org/WAI/WCAG22/working-examples/pdf-complex-table/complex-table.pdf",
+    "sha256": "c0bd0fc65103f2528e2fd6ece4c2529cce9dbbbdc0d333dc0d7e538550cd46c7",
+    "sourcePageCount": 1,
+    "pages": [1],
+    "expectedText": [],
+    "title": "W3C PDF20 – complex table",
+    "minimumEditableCharacters": 291,
+    "minimumTables": 1,
+    "minimumLargestTableRows": 6,
+    "minimumLargestTableColumns": 6,
+    "expectedCells": [
+      {
+        "table": 1,
+        "row": 1,
+        "column": 2,
+        "text": "Participants",
+        "rowSpan": 2
+      },
+      {
+        "table": 1,
+        "row": 1,
+        "column": 5,
+        "text": "Results",
+        "columnSpan": 2
+      },
+      {
+        "table": 1,
+        "row": 6,
+        "column": 6,
+        "text": "1416 sec, n=3"
+      }
+    ],
+    "qualityNotes": "核對雙層表頭的跨列、跨欄、末列時間及樣本數。",
+    "renderChecks": [
+      {
+        "page": 1,
+        "text": "Results",
+        "maxPositionError": 6
+      }
+    ]
   }
 ]

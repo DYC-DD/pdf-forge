@@ -1,4 +1,11 @@
-import type { Box, Fill, Rule, TableModel, TextSpan } from "../types";
+import type {
+  Box,
+  Fill,
+  Rule,
+  TableCellModel,
+  TableModel,
+  TextSpan,
+} from "../types";
 import {
   bounds,
   containsCenter,
@@ -8,6 +15,17 @@ import {
   vertical,
 } from "./geometry";
 import { buildLines, groupParagraphs } from "./paragraphs";
+
+export function cellBounds(table: TableModel, cell: TableCellModel): Box {
+  const sum = (sizes: number[], start: number, count: number) =>
+    sizes.slice(start, start + count).reduce((a, b) => a + b, 0);
+  return {
+    x: table.x + sum(table.columns, 0, cell.column),
+    y: table.y + sum(table.rows, 0, cell.row),
+    width: sum(table.columns, cell.column, cell.columnSpan),
+    height: sum(table.rows, cell.row, cell.rowSpan),
+  };
+}
 
 // Double borders and repeated segment endpoints describe one grid edge. Using
 // the first stroke biases the edge outwards and can turn a 2.04 pt corner gap
@@ -74,6 +92,7 @@ export function detectTables(
     }
     const hs = group.filter(horizontal);
     const vs = group.filter(vertical);
+    const packed = group.some((rule) => rule.packedBorder);
     const tolerance = spans[0]?.source === "ocr" ? 4 : 2;
     const xs = gridPositions(
       vs.map((rule) => (rule.x1 + rule.x2) / 2),
@@ -360,6 +379,7 @@ export function detectTables(
           true
         ).map((paragraph) => ({
           ...paragraph,
+          ...(packed && { allowCellWrap: true }),
           ids: [...new Set(paragraph.ids.map((id) => origins.get(id) ?? id))],
           lineHeight: Math.min(
             paragraph.lineHeight,

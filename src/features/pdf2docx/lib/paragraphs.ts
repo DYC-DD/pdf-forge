@@ -401,6 +401,14 @@ export function lineRuns(line: TextLine, positionedFields = false): TextRun[] {
     if (
       previousSpan &&
       tabBefore === undefined &&
+      // OCR splits thousands groups at the comma's trailing whitespace.
+      // Keep the digits together only within a tightly spaced scan field.
+      !(
+        span.matchScanWidth &&
+        /\d,$/u.test(previousSpan.text) &&
+        /^\d{3}(?!\d)/u.test(text) &&
+        span.x - right(previousSpan) < span.size * 0.8
+      ) &&
       (previousSpan.spaceAfter ||
         span.x - right(previousSpan) >
           Math.min(span.size, previousSpan.size) * 0.16)
@@ -421,6 +429,7 @@ export function lineRuns(line: TextLine, positionedFields = false): TextRun[] {
       previous.bold === span.bold &&
       previous.italic === span.italic &&
       previous.color === span.color &&
+      previous.matchScanWidth === span.matchScanWidth &&
       previous.fontScale === span.fontScale &&
       previous.underline === span.underline &&
       previous.baselineShift === baselineShift &&
@@ -438,6 +447,7 @@ export function lineRuns(line: TextLine, positionedFields = false): TextRun[] {
         bold: span.bold,
         italic: span.italic,
         font: span.font,
+        ...(span.matchScanWidth ? { matchScanWidth: true } : {}),
         size: span.size,
         tabBefore,
         color: span.color,
@@ -550,7 +560,7 @@ export function makeParagraph(
   const firstSpans = first.spans.filter((span) => span.text.trim());
   const [label, body] = firstSpans;
   const labelPrefix = /^[（(]?\d{1,3}[.)、）]\s+/u.exec(runs[0]?.text ?? "");
-  // Only separate native spans provide evidence for the original label gap.
+  // Separate native or measured scan spans provide the original label gap.
   // A merged run retains that gap in its measured width, not in its spaces.
   const listMarkerWidth =
     lines.length === 1 &&
@@ -559,7 +569,9 @@ export function makeParagraph(
     body &&
     /^[（(]?\d{1,3}[.)、）]$/u.test(label.text.trim()) &&
     firstSpans.every(
-      (span) => span.source === "pdf" && fontName(span.font) === "Courier New"
+      (span) =>
+        span.matchScanWidth ||
+        (span.source === "pdf" && fontName(span.font) === "Courier New")
     ) &&
     labelPrefix &&
     runs[0].text.length > labelPrefix[0].length &&
@@ -604,8 +616,11 @@ export function makeParagraph(
   const justify =
     lines.length >= 3 &&
     lines.slice(0, -1).every((line) => line.width > region.width * 0.85);
-  const align =
-    centerAligned && box.width < region.width * 0.9
+  // A replacement line must stay over its original start on fixed paper.
+  // Re-centering with a substitute font moves both edges.
+  const align = runs.every((run) => run.matchScanWidth)
+    ? "left"
+    : centerAligned && box.width < region.width * 0.9
       ? "center"
       : rightAligned && box.width < region.width * 0.8
         ? "right"

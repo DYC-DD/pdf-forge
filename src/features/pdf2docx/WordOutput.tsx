@@ -189,6 +189,14 @@ export default function WordOutput({
           {`可編輯文字 ${model.stats.characters.toLocaleString()} 字元 · Word 表格 ${model.stats.tables} 個`}
         </p>
       )}
+      {!blocked &&
+        model?.issues
+          .filter((issue) => issue.code === "scan-table")
+          .map((issue) => (
+            <p key={issue.page} className="pdf2docx-result-note">
+              第 {issue.page} 頁{issue.message}
+            </p>
+          ))}
       <button
         type="button"
         className="button button--accent button--full"

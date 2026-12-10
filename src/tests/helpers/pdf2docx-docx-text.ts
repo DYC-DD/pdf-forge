@@ -21,6 +21,25 @@ export function decodeXmlText(value: string): string {
   );
 }
 
+// The exporter writes flat tables. A horizontal merge consumes multiple grid
+// positions, while a vertical merge has a continuation cell in every row.
+export function docxTableRows(xml: string) {
+  return (xml.match(/<w:tbl>[\s\S]*?<\/w:tbl>/gu) ?? []).map((table) =>
+    (table.match(/<w:tr>[\s\S]*?<\/w:tr>/gu) ?? []).map((row) => {
+      let column = 1;
+      return (row.match(/<w:tc>[\s\S]*?<\/w:tc>/gu) ?? []).map((cell) => {
+        const columnSpan = Number(
+          cell.match(/<w:gridSpan w:val="(\d+)"/u)?.[1] ?? 1
+        );
+        const merge = cell.match(/<w:vMerge w:val="(\w+)"/u)?.[1];
+        const start = column;
+        column += columnSpan;
+        return { column: start, columnSpan, merge, xml: cell };
+      });
+    })
+  );
+}
+
 export function docxEditableText(xml: string, numbering: string): string {
   const counters = new Map<string, number>();
   const value = (xml: string, tag: string) =>

@@ -12,7 +12,11 @@ import { exportDocx } from "../features/pdf2docx/lib/exportDocx";
 import { paragraphText } from "../features/pdf2docx/lib/paragraphs";
 import type { RawPage } from "../features/pdf2docx/types";
 import { openPdf } from "../shared/pdf/preview";
-import { decodeXmlText, docxEditableText } from "./helpers/pdf2docx-docx-text";
+import {
+  decodeXmlText,
+  docxEditableText,
+  docxTableRows,
+} from "./helpers/pdf2docx-docx-text";
 
 const observed = vi.hoisted(() => ({ pages: [] as RawPage[] }));
 vi.mock("../features/pdf2docx/lib/layout", async (importOriginal) => {
@@ -96,11 +100,20 @@ const samples: {
   sourcePageCount?: number;
   pages?: number[];
   minimumEditableCharacters?: number;
+  minimumModelCharacters?: number;
   minimumTables?: number;
   maximumOcrPages?: number;
   minimumRotatedCells?: number;
   minimumLargestTableColumns?: number;
   minimumLargestTableRows?: number;
+  expectedCells?: {
+    table: number;
+    row: number;
+    column: number;
+    text: string;
+    rowSpan?: number;
+    columnSpan?: number;
+  }[];
   minimumDigitCells?: number;
   expectedText?: string[];
   unexpectedText?: string[];
@@ -158,11 +171,13 @@ describe.skipIf(!manifest)("PDF corpus (opt in, local only)", () => {
       sourcePageCount,
       pages,
       minimumEditableCharacters = 0,
+      minimumModelCharacters = 0,
       minimumTables = 0,
       maximumOcrPages = Infinity,
       minimumRotatedCells = 0,
       minimumLargestTableColumns = 0,
       minimumLargestTableRows = 0,
+      expectedCells = [],
       minimumDigitCells = 0,
       expectedText = [],
       unexpectedText = [],
@@ -389,8 +404,9 @@ describe.skipIf(!manifest)("PDF corpus (opt in, local only)", () => {
           ),
           `Missing native italic text in ${id}: ${snippet}`
         ).toBe(true);
+      // Dynamic fields can contribute to the model without a literal w:t.
       expect(model.stats.characters).toBeGreaterThanOrEqual(
-        minimumEditableCharacters
+        Math.max(minimumEditableCharacters, minimumModelCharacters)
       );
       expect(model.stats.tables).toBeGreaterThanOrEqual(minimumTables);
       expect(model.stats.ocrPages).toBeLessThanOrEqual(maximumOcrPages);
@@ -400,6 +416,45 @@ describe.skipIf(!manifest)("PDF corpus (opt in, local only)", () => {
       );
       // Human-transcribed source snippets are a separate accuracy gate; an
       // editable character count cannot prove that those characters are right.
+      const exported = expectedCells.length ? docxTableRows(xml) : [];
+      const normalizeCell = (s: string) =>
+        s.normalize("NFKC").replace(/\s/gu, "");
+      for (const check of expectedCells) {
+        // Manifest coordinates are one-based, including merged grid positions.
+        const cell = tables[check.table - 1]?.cells.find(
+          (c) => c.row === check.row - 1 && c.column === check.column - 1
+        );
+        const label = `${id} table ${check.table}, row ${check.row}, column ${check.column}`;
+        expect(cell, label).toMatchObject({
+          rowSpan: check.rowSpan ?? 1,
+          columnSpan: check.columnSpan ?? 1,
+        });
+        expect(
+          normalizeCell(cell!.paragraphs.map(paragraphText).join("")),
+          label
+        ).toBe(normalizeCell(check.text));
+        const at = (row: number) =>
+          exported[check.table - 1]?.[row - 1]?.find(
+            (entry) => entry.column === check.column
+          );
+        const rowSpan = check.rowSpan ?? 1,
+          columnSpan = check.columnSpan ?? 1;
+        const first = at(check.row);
+        expect(first, label).toMatchObject({
+          columnSpan,
+          merge: rowSpan > 1 ? "restart" : undefined,
+        });
+        expect(
+          normalizeCell(docxEditableText(first!.xml, numbering)),
+          label
+        ).toBe(normalizeCell(check.text));
+        for (let i = 1; i < rowSpan; i++)
+          expect(at(check.row + i), label).toMatchObject({
+            columnSpan,
+            merge: "continue",
+          });
+        expect(at(check.row + rowSpan)?.merge, label).not.toBe("continue");
+      }
       for (const snippet of expectedText)
         expect(text, `Source text mismatch in ${id}: ${snippet}`).toContain(
           snippet.normalize("NFKC").replace(/\s/gu, "")

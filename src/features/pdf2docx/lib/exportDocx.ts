@@ -57,6 +57,7 @@ import {
   createFontResolver,
   fontName,
   measuredScale,
+  scanCharacterSpacing,
   type WordFonts,
 } from "./fontMetrics";
 import { anchorFormControls } from "./formControls";
@@ -151,7 +152,8 @@ function textRun(
   scale?: number,
   width?: number,
   id = 0,
-  offsetFields = false
+  offsetFields = false,
+  characterSpacing?: number
 ): WordRun | WordMath {
   if (run.fraction)
     return new WordMath({
@@ -185,6 +187,7 @@ function textRun(
       size: Math.round(Math.max(4, Math.min(144, run.size)) * 2),
       language: { value: "en-US", eastAsia: "zh-TW" },
       snapToGrid: false,
+      characterSpacing,
       color: run.color,
       scale:
         (scale ?? run.fontScale) !== undefined &&
@@ -283,6 +286,26 @@ class Writer {
           }
         : { ...run }
     );
+    // In tightly filled Chinese cells a substitute font may wrap the final
+    // character onto the next line. A forced break there wastes a whole row
+    // of text. Keep deliberate short lines and mixed formatting intact.
+    if (
+      inCell &&
+      paragraph.allowCellWrap &&
+      paragraph.source === "pdf" &&
+      runs.length === paragraph.lineCount &&
+      runs.every((r) => /\p{Script=Han}/u.test(r.text) && !r.tabBefore)
+    ) {
+      for (let i = 1; i < runs.length; i++) {
+        const previous = runs[i - 1];
+        if (
+          runs[i].sourceLineStart &&
+          (previous.width ?? 0) >= availableWidth * 0.88 &&
+          !joinSeparator(previous.text, runs[i].text)
+        )
+          runs[i].breakBefore = false;
+      }
+    }
     let numbering: { reference: string; level: number } | undefined;
     let listIndent:
       { left: number; hanging: number; right: number } | undefined;
@@ -292,7 +315,7 @@ class Writer {
       const format = bullet ? marker[1] : `${marker[2]}%1${marker[4]}`;
       const measuredMarker =
         this.preserveSourceLines &&
-        paragraph.source === "pdf" &&
+        (paragraph.source === "pdf" || runs[0]?.matchScanWidth) &&
         paragraph.lineCount === 1
           ? paragraph.listMarkerWidth
           : undefined;
@@ -548,6 +571,8 @@ class Writer {
           const fonts = this.fonts.resolve(run.font);
           let width: number | undefined;
           let fallbackWidth: number | undefined;
+          let characterSpacing: number | undefined;
+          let measured: number | undefined;
           if (
             (paragraph.source === "pdf" || paragraph.source === "ocr") &&
             run.width !== undefined
@@ -576,6 +601,9 @@ class Writer {
               1,
               availableWidth - indent - (paragraph.rightIndent ?? 0) - 1.5
             );
+            measured = this.fonts.measure(run, fonts);
+            if (run.matchScanWidth && end - start === 1)
+              characterSpacing = scanCharacterSpacing(run, available, measured);
             const lineText = runs
               .slice(start, end)
               .map((r) => r.text)
@@ -609,11 +637,7 @@ class Writer {
           const scale =
             width === undefined
               ? undefined
-              : measuredScale(
-                  run,
-                  fallbackWidth ?? width,
-                  this.fonts.measure(run, fonts)
-                );
+              : measuredScale(run, fallbackWidth ?? width, measured);
           if (index > 0 && run.breakBefore)
             sourceCursor = left + paragraph.indent;
           const tabCount =
@@ -640,7 +664,8 @@ class Writer {
               ? width
               : undefined,
             ++this.fitId,
-            paragraph.offsetFields
+            paragraph.offsetFields,
+            characterSpacing
           );
           // fitText must only measure glyphs. Including a tab in that same run
           // makes Word fit the tab advance as text and wrap the next glyphs.
@@ -773,7 +798,10 @@ class Writer {
     });
   }
 
+  hasCellImages = false;
+
   table(table: TableModel, left: number): Table {
+    if (table.cells.some((cell) => cell.scanImage)) this.hasCellImages = true;
     this.listReference = "";
     const tableBorder = table.borderless
       ? noBorder
@@ -881,60 +909,76 @@ class Writer {
                       left: positive(cell.padding?.left ?? 3),
                       right: positive(cell.padding?.right ?? 3),
                     },
-                    children: cell.paragraphs.length
-                      ? cell.paragraphs.map((paragraph) =>
-                          this.paragraph(
-                            paragraph,
-                            true,
-                            false,
-                            table.x +
-                              table.columns
-                                .slice(0, cell.column)
-                                .reduce((sum, width) => sum + width, 0) +
-                              (cell.padding?.left ?? 3),
-                            (cell.rotation
-                              ? table.rows.slice(
-                                  cell.row,
-                                  cell.row + cell.rowSpan
-                                )
-                              : table.columns.slice(
-                                  cell.column,
-                                  cell.column + cell.columnSpan
-                                )
-                            ).reduce((sum, width) => sum + width, 0) -
-                              (cell.padding?.left ?? 3) -
-                              (cell.padding?.right ?? 3),
-                            [],
-                            undefined,
-                            cell.preserveParagraphSpacing
-                          )
-                        )
-                      : [
+                    children: cell.scanImage
+                      ? [
                           new WordParagraph({
-                            children: [],
-                            ...(cell.inputStyle && {
-                              alignment:
-                                cell.inputStyle.align === "center"
-                                  ? AlignmentType.CENTER
-                                  : AlignmentType.RIGHT,
-                              run: {
-                                font: this.fonts.resolve(cell.inputStyle.font)
-                                  .ascii,
-                                size: Math.round(cell.inputStyle.size * 2),
-                              },
-                            }),
+                            children: [
+                              this.image(cell.scanImage, cell.scanImage.width),
+                            ],
+                            alignment: AlignmentType.CENTER,
+                            style: "ScanCellImage",
                             spacing: {
                               before: 0,
                               after: 0,
-                              line: cell.inputStyle
-                                ? positive(cell.inputStyle.size * 1.2)
-                                : 1,
-                              lineRule: cell.inputStyle
-                                ? LineRuleType.AT_LEAST
-                                : LineRuleType.EXACT,
+                              line: 1,
+                              lineRule: LineRuleType.AT_LEAST,
                             },
                           }),
-                        ],
+                        ]
+                      : cell.paragraphs.length
+                        ? cell.paragraphs.map((paragraph) =>
+                            this.paragraph(
+                              paragraph,
+                              true,
+                              false,
+                              table.x +
+                                table.columns
+                                  .slice(0, cell.column)
+                                  .reduce((sum, width) => sum + width, 0) +
+                                (cell.padding?.left ?? 3),
+                              (cell.rotation
+                                ? table.rows.slice(
+                                    cell.row,
+                                    cell.row + cell.rowSpan
+                                  )
+                                : table.columns.slice(
+                                    cell.column,
+                                    cell.column + cell.columnSpan
+                                  )
+                              ).reduce((sum, width) => sum + width, 0) -
+                                (cell.padding?.left ?? 3) -
+                                (cell.padding?.right ?? 3),
+                              [],
+                              undefined,
+                              cell.preserveParagraphSpacing
+                            )
+                          )
+                        : [
+                            new WordParagraph({
+                              children: [],
+                              ...(cell.inputStyle && {
+                                alignment:
+                                  cell.inputStyle.align === "center"
+                                    ? AlignmentType.CENTER
+                                    : AlignmentType.RIGHT,
+                                run: {
+                                  font: this.fonts.resolve(cell.inputStyle.font)
+                                    .ascii,
+                                  size: Math.round(cell.inputStyle.size * 2),
+                                },
+                              }),
+                              spacing: {
+                                before: 0,
+                                after: 0,
+                                line: cell.inputStyle
+                                  ? positive(cell.inputStyle.size * 1.2)
+                                  : 1,
+                                lineRule: cell.inputStyle
+                                  ? LineRuleType.AT_LEAST
+                                  : LineRuleType.EXACT,
+                              },
+                            }),
+                          ],
                   })
               ),
           })
@@ -1056,6 +1100,37 @@ export function prepareExportPages(
   options: ExportOptions
 ): PageModel[] {
   const pages = structuredClone(model.pages);
+  if (options.preservePageBreaks) {
+    // Paragraph spacing before a table assumes the preceding numbered
+    // items occupy their original lines. Keep their soft breaks when the
+    // table depends on that vertical space.
+    for (const page of pages)
+      for (const group of page.groups)
+        for (const blocks of group.columns) {
+          let preserveLists = false;
+          for (let i = blocks.length - 1; i >= 0; i--) {
+            const block = blocks[i];
+            if (
+              block.kind === "table" &&
+              block.borderless &&
+              block.horizontalBorders?.length === block.rows.length
+            )
+              preserveLists = true;
+            if (!preserveLists) continue;
+            if (
+              block.kind !== "paragraph" ||
+              block.role !== "list" ||
+              block.source !== "pdf"
+            )
+              continue;
+            for (const run of block.runs) {
+              if (!run.sourceLineStart || run.breakBefore) continue;
+              run.text = run.text.slice(run.lineSeparator?.length ?? 0);
+              run.breakBefore = true;
+            }
+          }
+        }
+  }
   // Keep source flow for page-setup inference. Promoting a header must not
   // change the shared writing area on unrelated pages of the document.
   for (const page of pages) {
@@ -1470,6 +1545,18 @@ export async function exportDocx(
         },
       },
       paragraphStyles: [
+        ...(writer.hasCellImages
+          ? [
+              {
+                id: "ScanCellImage",
+                name: "Scan cell image",
+                basedOn: "Normal",
+                // An inline picture sits on the baseline. Minimize the empty
+                // descent of its paragraph mark so the entire crop fits the row.
+                run: { size: 2 },
+              },
+            ]
+          : []),
         {
           id: "Heading2",
           name: "heading 2",

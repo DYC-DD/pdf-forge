@@ -5,7 +5,7 @@ import { containsCenter, median } from "./geometry";
 import { checkAbort } from "./limits";
 import { reconcileOcr } from "./ocrConsensus";
 import { ocrSpans } from "./ocrGeometry";
-import { detectTables } from "./tables";
+import { cellBounds, detectTables } from "./tables";
 
 export function preferCellText(
   before: readonly TextSpan[],
@@ -76,18 +76,7 @@ export async function refineScanTables(
       for (const cell of table.cells) {
         if (++inspected > 120 || Date.now() > deadline) return;
         checkAbort(signal);
-        const box = {
-          x:
-            table.x +
-            table.columns.slice(0, cell.column).reduce((a, b) => a + b, 0),
-          y: table.y + table.rows.slice(0, cell.row).reduce((a, b) => a + b, 0),
-          width: table.columns
-            .slice(cell.column, cell.column + cell.columnSpan)
-            .reduce((a, b) => a + b, 0),
-          height: table.rows
-            .slice(cell.row, cell.row + cell.rowSpan)
-            .reduce((a, b) => a + b, 0),
-        };
+        const box = cellBounds(table, cell);
         const before = page.spans.filter((span) => containsCenter(box, span));
         if (!before.length) continue;
         const x = Math.max(0, (box.x + 1.5) * scale),

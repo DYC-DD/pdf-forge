@@ -8,7 +8,9 @@ import {
   BlendMode,
   clip,
   closePath,
+  concatTransformationMatrix,
   degrees,
+  drawObject,
   endPath,
   fill,
   lineTo,
@@ -75,6 +77,103 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("recognizes inset foreground stencils as scan ink only on a textless page bitmap", async () => {
+  const pdf = await PDFDocument.create();
+  const paper = createCanvas(8, 8);
+  const context = paper.getContext("2d");
+  context.fillStyle = "white";
+  context.fillRect(0, 0, 8, 8);
+  const image = await pdf.embedPng(paper.toBuffer("image/png"));
+  const mask = pdf.context.stream(new Uint8Array(8).fill(0x55), {
+    Type: "XObject",
+    Subtype: "Image",
+    Width: 8,
+    Height: 8,
+    ImageMask: true,
+    BitsPerComponent: 1,
+  });
+  const maskRef = pdf.context.register(mask);
+  for (const kind of ["scan", "photo", "native", "inset"]) {
+    const page = pdf.addPage([300, 400]);
+    if (kind !== "inset")
+      page.drawImage(image, { x: 0, y: 0, width: 300, height: 400 });
+    if (kind === "photo")
+      page.drawImage(image, { x: 30, y: 40, width: 240, height: 320 });
+    else {
+      const name = page.node.newXObject("Ink", maskRef);
+      page.pushOperators(
+        pushGraphicsState(),
+        concatTransformationMatrix(240, 0, 0, 320, 30, 40),
+        drawObject(name),
+        popGraphicsState()
+      );
+    }
+    if (kind === "native") page.drawText("Caption", { x: 30, y: 20 });
+  }
+  const file = new File([new Uint8Array(await pdf.save())], "layers.pdf");
+  // Disabling recognition exposes which pages require OCR without a worker.
+  const model = await analyzePdf(file, undefined, { ocr: "off" });
+  expect(
+    model.issues
+      .filter((issue) => issue.code === "scan")
+      .map((issue) => issue.page)
+  ).toEqual([1]);
+  expect(model.pages[2].characters).toBe(7);
+  expect(model.pages[1].classification?.images).toBe(1);
+  expect(model.pages[3].classification?.images).toBe(1);
+});
+
+it("replays the paper and vector artwork without a transformed foreground stencil", async () => {
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([240, 160]);
+  const paper = createCanvas(12, 8);
+  const ctx = paper.getContext("2d");
+  ctx.fillStyle = "#bbddff";
+  ctx.fillRect(0, 0, 12, 8);
+  page.drawImage(await pdf.embedPng(paper.toBuffer("image/png")), {
+    x: 0,
+    y: 0,
+    width: 240,
+    height: 160,
+  });
+  const mask = pdf.context.stream(new Uint8Array(8).fill(0x0f), {
+    Type: "XObject",
+    Subtype: "Image",
+    Width: 8,
+    Height: 8,
+    ImageMask: true,
+    BitsPerComponent: 1,
+  });
+  const name = page.node.newXObject("Foreground", pdf.context.register(mask));
+  page.pushOperators(
+    pushGraphicsState(),
+    concatTransformationMatrix(80, 0, 0, 40, 120, 55),
+    drawObject(name),
+    popGraphicsState()
+  );
+  page.drawRectangle({
+    x: 5,
+    y: 5,
+    width: 20,
+    height: 20,
+    color: rgb(1, 0, 0),
+  });
+  const file = new File([new Uint8Array(await pdf.save())], "art.pdf");
+  const task = await openPdf(file);
+  try {
+    const source = await (await task.promise).getPage(1);
+    const full = await renderPage(source, 1);
+    const base = await renderPage(source, 1, undefined, { omitStencils: true });
+    const pixel = (c: HTMLCanvasElement, x: number, y: number) =>
+      Array.from(c.getContext("2d")!.getImageData(x, y, 1, 1).data);
+    expect(pixel(full.canvas, 130, 80)).toEqual([0, 0, 0, 255]);
+    expect(pixel(base.canvas, 130, 80)).toEqual([187, 221, 255, 255]);
+    expect(pixel(base.canvas, 15, 145)).toEqual([255, 0, 0, 255]);
+  } finally {
+    await task.destroy();
+  }
+});
+
 it("isolates image paint after PDF.js optimizes preceding path operations", async () => {
   const pdf = await PDFDocument.create();
   const page = pdf.addPage([240, 240]);
@@ -119,6 +218,37 @@ it("isolates image paint after PDF.js optimizes preceding path operations", asyn
     await task.destroy();
   }
 });
+
+it.each(["grid", "open", "interior artwork"])(
+  "checks all packed filled strips before converting a %s",
+  async (mode) => {
+    const pdf = await PDFDocument.create();
+    const sheet = pdf.addPage([400, 400]);
+    for (const [x, y, label] of [
+      [60, 265, "North"],
+      [190, 265, "South"],
+      [60, 205, "East"],
+      [190, 205, "West"],
+    ] as const)
+      sheet.drawText(label, { x, y, size: 12 });
+    sheet.pushOperators(
+      ...[180, 240, 300].map((y) => rectangle(40, y, 260, 0.5)),
+      ...(mode === "interior artwork" ? [rectangle(57, 254, 46, 1)] : []),
+      fill()
+    );
+    if (mode !== "open")
+      sheet.pushOperators(
+        ...[40, 170, 300].map((x) => rectangle(x, 180, 0.5, 120)),
+        fill()
+      );
+    const model = await analyzePdf(
+      new File([new Uint8Array(await pdf.save())], "grid.pdf")
+    );
+    expect(model.stats.tables).toBe(mode === "grid" ? 1 : 0);
+    expect(model.stats.characters).toBe(18);
+    if (mode !== "grid") expect(model.stats.images).toBeGreaterThan(0);
+  }
+);
 
 it("keeps lettering on a photo in a small table cell while retaining native neighboring cells", async () => {
   const pdf = await PDFDocument.create();
@@ -444,7 +574,13 @@ describe("PDF2docx with real PDF.js input", () => {
         raw.spans.find((span) => span.text === "Editable document")
       ).toMatchObject({ bold: true, size: 20 });
       expect(raw.rules).toHaveLength(8);
-      expect(imageBoxes[0]).toEqual({ x: 50, y: 462, width: 80, height: 50 });
+      expect(imageBoxes[0]).toEqual({
+        x: 50,
+        y: 462,
+        width: 80,
+        height: 50,
+        bitmapKind: "image",
+      });
       expect(raw.issues).not.toContainEqual(
         expect.objectContaining({ code: "path-format" })
       );

@@ -11,6 +11,8 @@ export type TextSpan = Box & {
   italic: boolean;
   source: "pdf" | "ocr";
   confidence?: number;
+  /** Align replacement text with the original ink on a fixed scan background. */
+  matchScanWidth?: boolean;
   blockId?: string;
   paragraphId?: string;
   lineId?: string;
@@ -36,6 +38,7 @@ export type TextSpan = Box & {
   spaceAfter?: boolean;
 };
 export type Rule = {
+  packedBorder?: boolean;
   x1: number;
   y1: number;
   x2: number;
@@ -80,9 +83,12 @@ export type RawPage = {
   issues: Issue[];
   source: "pdf" | "ocr";
   fills?: Fill[];
+  /** Grids already separated from a scan while its pixels were available. */
+  scanTables?: TableModel[];
 };
 export type TextRun = {
   text: string;
+  matchScanWidth?: boolean;
   size: number;
   font: string;
   bold: boolean;
@@ -123,6 +129,7 @@ export type Paragraph = Box & {
   lastLineWidth: number;
   source?: "pdf" | "ocr";
   lineCount?: number;
+  allowCellWrap?: boolean;
   offsetFields?: boolean;
   rightIndent?: number;
   floatingImages?: ImageBlock[];
@@ -130,6 +137,7 @@ export type Paragraph = Box & {
   backgroundImages?: ImageBlock[];
 };
 export type TableCellModel = {
+  scanImage?: ImageBlock;
   rotation?: -90 | 90;
   row: number;
   column: number;

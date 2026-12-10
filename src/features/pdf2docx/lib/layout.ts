@@ -147,12 +147,25 @@ function flow(nodes: Node[], region: Box, bodySize: number): FlowBlock[] {
   }
   let cursor = region.y;
   for (const block of arranged) {
-    block.before = Math.max(0, block.y - cursor);
+    let start = block.y;
+    if (
+      block.kind === "paragraph" &&
+      (block.lineCount ?? 1) > 1 &&
+      block.runs.every((run) => run.matchScanWidth)
+    ) {
+      // Word puts the extra leading of an exact line height above the ink.
+      // Use the same 1.25 em as a single scan line, at Word's half-point
+      // precision. Charge the excess against the gap only once.
+      const size =
+        Math.round(Math.max(...block.runs.map((run) => run.size)) * 2) / 2;
+      start -= Math.max(0, block.lineHeight - size * 1.25);
+    }
+    block.before = Math.max(0, start - cursor);
     // A block that starts inside the preceding line must flow after it in
     // Word. Carry that displacement forward instead of adding the same blank
     // gap again before the following block.
     cursor = Math.max(
-      Math.max(cursor, block.y) +
+      Math.max(cursor, start) +
         (block.kind === "paragraph"
           ? Math.max(block.height, (block.lineCount ?? 1) * block.lineHeight)
           : block.height),
@@ -768,6 +781,7 @@ export function analyzeLayout(rawPages: RawPage[]): DocumentModel {
       }
       if (block.kind === "table") {
         stats.tables++;
+        stats.images += block.cells.filter((cell) => cell.scanImage).length;
         block.cells.forEach((cell) =>
           cell.paragraphs.forEach((paragraph) =>
             paragraph.ids.forEach((id) => represented.add(id))

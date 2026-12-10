@@ -151,3 +151,6 @@ vite.config.ts.timestamp-*
 # Local PDF-to-DOCX QA notes
 docs/PDF2DOCX-QA.md
 
+# Local PDF-to-DOCX samples, manifests and QA output
+/pdf2docx-local/
+

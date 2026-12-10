@@ -368,4 +368,28 @@ describe("numeric tables with horizontal rules", () => {
       ).tables
     ).toEqual([]);
   });
+  it("uses repeated horizontal joins for column boundaries and rejects inconsistent joins", () => {
+    const segments = [80, 96, 112, 128, 145].flatMap((y) =>
+      [50, 150, 240].map((x, i) => ({
+        x1: x,
+        x2: [150, 240, 300][i],
+        y1: y,
+        y2: y,
+      }))
+    );
+    const result = detectOpenTables(segments, content(), 12);
+    expect(result.tables).toHaveLength(1);
+    expect(result.tables[0]).toMatchObject({
+      borderless: true,
+      columns: [100, 90, 60],
+    });
+    expect(result.tables[0].horizontalBorders).toHaveLength(5);
+    expect(result.used.size).toBe(content().length);
+    const uneven = segments.map((r) => ({
+      ...r,
+      x1: r.x1 + r.y1 / 2,
+      x2: r.x2 + r.y1 / 2,
+    }));
+    expect(detectOpenTables(uneven, content(), 12).tables).toEqual([]);
+  });
 });

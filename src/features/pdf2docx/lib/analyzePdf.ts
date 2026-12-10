@@ -2,6 +2,7 @@ import { pdfPageCountError } from "../../../shared/pdf/limits";
 import { openPdf } from "../../../shared/pdf/preview";
 import type { AnalyzeOptions, DocumentModel, RawPage } from "../types";
 import { captureFigures, extractPage } from "./extractPage";
+import { containsBox } from "./geometry";
 import { checkAbort, DOCX_LIMITS, docxInputError } from "./limits";
 import { runLayoutAnalysis } from "./runDocxJob";
 import { normalizeOversizedScan } from "./scanPageSize";
@@ -64,7 +65,7 @@ export async function analyzePdf(
           imageBoxes.some(
             (box) => box.width * box.height > raw.width * raw.height * 0.7
           );
-        const embeddedPicture =
+        const hasInsetImage =
           visibleSpans.reduce((sum, span) => sum + span.text.trim().length, 0) <
             24 &&
           imageBoxes.some(
@@ -73,6 +74,25 @@ export async function analyzePdf(
               box.width < raw.width * 0.9 &&
               box.height < raw.height * 0.94
           );
+        // Some scanners paint the ink as stencils on a full-page bitmap.
+        // These layers form one scan, including any seals and table borders.
+        const backdrop = imageBoxes[0];
+        const hasStencils =
+          imageBoxes.length > 1 &&
+          !raw.spans.length &&
+          backdrop.bitmapKind === "image" &&
+          containsBox(
+            backdrop,
+            { x: 0, y: 0, width: raw.width, height: raw.height },
+            1
+          ) &&
+          imageBoxes
+            .slice(1)
+            .every(
+              (box) =>
+                box.bitmapKind === "stencil" && containsBox(backdrop, box, 1)
+            );
+        const embeddedPicture = hasInsetImage && !hasStencils;
         const needsOcr =
           options.ocr === "always" ||
           (options.ocr === "auto" &&
@@ -105,7 +125,12 @@ export async function analyzePdf(
             page: number,
             total: selection.length,
           });
-          await ocr.recognize(page, raw, selection.length);
+          await ocr.recognize(
+            page,
+            raw,
+            selection.length,
+            hasStencils ? { inset: hasInsetImage } : undefined
+          );
           ocrBatchPages++;
           if (
             !raw.spans.length &&
@@ -165,6 +190,9 @@ export async function analyzePdf(
           (sum, figure) => sum + figure.data.byteLength,
           0
         );
+        for (const table of raw.scanTables ?? [])
+          for (const cell of table.cells)
+            imageBytes += cell.scanImage?.data.byteLength ?? 0;
         if (imageBytes > DOCX_LIMITS.imageBytes)
           throw new Error("保留的圖片總量超過 32 MB，請先拆分 PDF 後再轉換。");
         layoutItems +=

@@ -30,6 +30,32 @@ export function normalizeOversizedScan(page: RawPage): void {
     if (rule.thickness) rule.thickness *= factor;
   }
   page.figures.forEach(box);
+  for (const table of page.scanTables ?? []) {
+    box(table);
+    table.columns = table.columns.map((width) => width * factor);
+    table.rows = table.rows.map((height) => height * factor);
+    if (table.border) table.border.thickness *= factor;
+    for (const cell of table.cells) {
+      if (cell.scanImage) box(cell.scanImage);
+      if (cell.padding) {
+        cell.padding.left *= factor;
+        cell.padding.right *= factor;
+      }
+      for (const paragraph of cell.paragraphs) {
+        box(paragraph);
+        paragraph.lineHeight *= factor;
+        paragraph.indent *= factor;
+        paragraph.firstIndent *= factor;
+        paragraph.lastLineWidth *= factor;
+        if (paragraph.rightIndent) paragraph.rightIndent *= factor;
+        for (const run of paragraph.runs) {
+          run.size *= factor;
+          if (run.width) run.width *= factor;
+          if (run.tabBefore) run.tabBefore *= factor;
+        }
+      }
+    }
+  }
   page.fills?.forEach(box);
   page.issues.push({
     page: page.number,

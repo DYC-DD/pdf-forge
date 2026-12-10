@@ -9,8 +9,9 @@ import { normalizeOcrLineSizes, ocrSpans } from "./ocrGeometry";
 import { horizontalTextPage, preferHorizontalText } from "./ocrLayout";
 import { refineScanLines } from "./ocrLines";
 import { refineScanTables } from "./ocrTables";
-import { deskewScan } from "./scanDeskew";
+import { deskewScan, rotateScan } from "./scanDeskew";
 import { retainUncertainScan } from "./scanFallback";
+import { hasOverprintedInk, normalizeScanPaper } from "./scanLayers";
 import { normalizeOversizedScan } from "./scanPageSize";
 import { scanRules } from "./scanRules";
 import { markSearchableScanDisagreements } from "./searchableScan";
@@ -78,7 +79,8 @@ export class LocalOcr {
   async recognize(
     page: PDFPageProxy,
     raw: RawPage,
-    total: number
+    total: number,
+    stencils?: { inset: boolean }
   ): Promise<void> {
     this.currentPage = page.pageNumber;
     this.totalPages = total;
@@ -94,7 +96,8 @@ export class LocalOcr {
     normalizeOversizedScan(raw);
     const searchableText = raw.spans.filter((span) => span.invisible);
     const scale = (renderScale * originalWidth) / raw.width;
-    if (deskewScan(canvas))
+    const angle = deskewScan(canvas);
+    if (angle)
       raw.issues.push({
         page: raw.number,
         code: "scan-deskew",
@@ -103,7 +106,29 @@ export class LocalOcr {
       });
     const context = canvas.getContext("2d", { willReadFrequently: true });
     const original = context?.getImageData(0, 0, canvas.width, canvas.height);
-    if (context && original) {
+    let paper: ImageData | undefined;
+    if (original && stencils && !this.options.preserveUncertainScan) {
+      let background: HTMLCanvasElement | undefined;
+      try {
+        background = (
+          await renderPage(page, renderScale, this.options.signal, {
+            omitStencils: true,
+          })
+        ).canvas;
+        rotateScan(background, angle);
+        const layer = background
+          .getContext("2d")
+          ?.getImageData(0, 0, canvas.width, canvas.height);
+        if (layer && hasOverprintedInk(original, layer, scale)) paper = layer;
+      } catch {
+        // Layer isolation is optional. Keep the original composite when the
+        // renderer cannot replay masks independently, but honor cancellation.
+        checkAbort(this.options.signal);
+      } finally {
+        if (background) background.width = background.height = 0;
+      }
+    }
+    if (context && original && !paper) {
       const input = context.getImageData(0, 0, canvas.width, canvas.height);
       // Keep the black glyphs crossing a colored watermark, while preventing
       // the artwork from competing with those glyphs during OCR.
@@ -130,11 +155,12 @@ export class LocalOcr {
     }
     const textInput = context?.getImageData(0, 0, canvas.width, canvas.height);
     if (context && textInput) {
+      if (paper) normalizeScanPaper(textInput, paper);
       raw.rules = scanRules(textInput, scale);
-      // Color removal is only an alternative for uncertain local crops.
-      // Scanned black type can have colored fringes; bleaching the primary
-      // page can silently remove whole words near a watermark.
-      if (original) context.putImageData(original, 0, 0);
+      // Only use normalized pixels for primary OCR when the PDF provided
+      // the underlying paper. Otherwise keep colored fringes on glyphs.
+      if (paper) context.putImageData(textInput, 0, 0);
+      else if (original) context.putImageData(original, 0, 0);
       // Keep the grid as geometry, then remove its long strokes from the OCR
       // input. Otherwise lines are read as |, _, or very tall character boxes.
       context.save();
@@ -265,12 +291,26 @@ export class LocalOcr {
       ]);
       checkAbort(this.options.signal);
       markSearchableScanDisagreements(raw.spans, searchableText);
-      if (original)
-        await (
-          this.options.preserveUncertainScan === true
-            ? retainUncertainScan
-            : retainEditableScan
-        )(canvas, original, scale, raw, this.options.signal);
+      if (original) {
+        if (paper || stencils?.inset || this.options.preserveUncertainScan)
+          await retainUncertainScan(
+            canvas,
+            original,
+            scale,
+            raw,
+            this.options.signal,
+            this.options.preserveUncertainScan ? "strict" : "layered",
+            paper && textInput ? { paper, ink: textInput } : undefined
+          );
+        else
+          await retainEditableScan(
+            canvas,
+            original,
+            scale,
+            raw,
+            this.options.signal
+          );
+      }
       raw.source = "ocr";
       raw.issues = raw.issues.filter(
         (issue) => issue.code !== "encoding" && issue.code !== "annotations"

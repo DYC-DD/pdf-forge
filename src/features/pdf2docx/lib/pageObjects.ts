@@ -140,6 +140,12 @@ export function classifyPage(
       splitFormAmountRows(tables[index], page.rules),
       page.rules
     );
+  for (const table of page.scanTables ?? []) {
+    tables.push(table);
+    for (const cell of table.cells)
+      for (const paragraph of cell.paragraphs)
+        paragraph.ids.forEach((id) => used.add(id));
+  }
   const openTables = detectOpenTables(
     page.rules,
     spans.filter((span) => !used.has(span.id)),

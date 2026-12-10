@@ -5,6 +5,7 @@ import { exportDocx } from "../features/pdf2docx/lib/exportDocx";
 import {
   createFontResolver,
   measuredScale,
+  scanCharacterSpacing,
 } from "../features/pdf2docx/lib/fontMetrics";
 import { analyzeLayout } from "../features/pdf2docx/lib/layout";
 import {
@@ -237,6 +238,117 @@ describe("PDF2docx font metrics and source line widths", () => {
     expect(measuredScale(run, 3, 36)).toBeUndefined();
     expect(measuredScale(run, 30, undefined)).toBeUndefined();
   });
+  it("bounds scan spacing by the printed line and the available width", () => {
+    const row = { ...run, text: "中文測試。", width: 59 };
+    // The stop occupies a full em but the ink ends about half an em earlier.
+    expect(scanCharacterSpacing(row, 100, 60)).toBe(20);
+    expect(scanCharacterSpacing(row, 62, undefined)).toBe(8);
+    expect(scanCharacterSpacing(row, 58, 60)).toBeUndefined();
+    expect(
+      scanCharacterSpacing({ ...row, width: 120 }, 150, 60)
+    ).toBeUndefined();
+    expect(
+      scanCharacterSpacing({ ...row, text: "中文測試12" }, 100, 50)
+    ).toBeUndefined();
+  });
+  it("exports native character spacing only for replacement lines on a layered scan", async () => {
+    const raw: RawPage = {
+      number: 1,
+      width: 600,
+      height: 800,
+      source: "ocr",
+      rules: [],
+      figures: [],
+      issues: [],
+      spans: [
+        {
+          ...span("中文測試。", 50, 50),
+          source: "ocr",
+          width: 59,
+          matchScanWidth: true,
+        },
+        { ...span("一般文字。", 50, 100), source: "ocr", width: 59 },
+        { ...span("較長文字佔用其餘欄寬", 50, 160), source: "ocr", width: 150 },
+      ],
+    };
+    const zip = await JSZip.loadAsync(
+      await (
+        await exportDocx(analyzeLayout([raw]), { preservePageBreaks: true })
+      ).arrayBuffer()
+    );
+    const xml = await zip.file("word/document.xml")!.async("string");
+    const runs = xml.match(/<w:r>.*?<\/w:r>/gu) ?? [];
+    const replacement = runs.find((r) => r.includes("中文測試"));
+    expect(replacement).toContain('<w:spacing w:val="20"/>');
+    expect(replacement).toContain('<w:sz w:val="24"/>');
+    expect(runs.find((r) => r.includes("一般文字"))).not.toContain(
+      "<w:spacing "
+    );
+  });
+  it("keeps grouped digits together on fixed paper and anchors a numbered line at its measured start", () => {
+    const row = [
+      { ...span("(7)", 50, 40), width: 15 },
+      { ...span("材料數量", 75, 40), width: 48 },
+      { ...span("12,", 127, 40), width: 18 },
+      { ...span("345", 150, 40), width: 18 },
+    ].map((s) => ({ ...s, source: "ocr" as const, matchScanWidth: true }));
+    const region = { x: 10, y: 0, width: 198, height: 250 };
+    const p = makeParagraph(buildLines(row, true), region, 12);
+    expect(p.align).toBe("left");
+    expect(p.indent).toBe(40);
+    expect(p.listMarkerWidth).toBe(25);
+    expect(paragraphText(p)).toContain("12,345");
+    expect(
+      scanCharacterSpacing(
+        { ...run, text: "材料數量 12,345", width: 92 },
+        140,
+        86
+      )
+    ).toBeGreaterThan(0);
+    const ordinary = makeParagraph(
+      buildLines(
+        row.map((s) => ({ ...s, matchScanWidth: false })),
+        true
+      ),
+      region,
+      12
+    );
+    expect(ordinary.align).toBe("center");
+    expect(ordinary.listMarkerWidth).toBeUndefined();
+    expect(paragraphText(ordinary)).toContain("12, 345");
+  });
+  it.each([true, false])(
+    "accounts for extra leading only on fixed scan paper (%s)",
+    (fixed) => {
+      const raw: RawPage = {
+        number: 1,
+        width: 400,
+        height: 500,
+        source: "ocr",
+        rules: [],
+        figures: [],
+        issues: [],
+        spans: [50, 80, 100, 150].map((y, i) => ({
+          ...span(
+            ["Header", "First line", "Continuation", "Footer text"][i],
+            50,
+            y
+          ),
+          source: "ocr",
+          width: 140,
+          matchScanWidth: fixed,
+        })),
+      };
+      const blocks = analyzeLayout([raw]).pages[0].groups[0].columns[0];
+      expect(blocks).toHaveLength(3);
+      expect(blocks[1]).toMatchObject({
+        lineCount: 2,
+        lineHeight: 20,
+        before: fixed ? 10 : 15,
+      });
+      expect(blocks[2].before).toBe(fixed ? 35 : 30);
+    }
+  );
   it("does not invent leading spaces on source line breaks", () => {
     const p = groupParagraphs(
       buildLines([
